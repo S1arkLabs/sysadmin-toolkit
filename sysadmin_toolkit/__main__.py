@@ -49,6 +49,7 @@ def main(argv=None):
     web = commands.add_parser("web", help="Run the local inventory web dashboard")
     web.add_argument("--database", type=Path, default=Path("private/inventory.sqlite3"))
     web.add_argument("--model", type=Path, help="Pinned YOLOX-Tiny model for optional detection")
+    web.add_argument("--sites", type=Path, help="Local JSON site geofences")
     web.add_argument("--port", type=int, default=8765)
     web.add_argument("--import-csv", type=Path, help="Seed an empty registry from CSV")
     for command in (plan, diff, vision, detect):
@@ -60,7 +61,7 @@ def main(argv=None):
                 from .web import run_web
             except ImportError as exc:
                 raise InputError("Install web dependencies with: python -m pip install '.[web]'") from exc
-            run_web(args.database, args.model, port=args.port, import_csv=args.import_csv)
+            run_web(args.database, args.model, port=args.port, import_csv=args.import_csv, sites=args.sites)
             return 0
         if args.command == "ad-plan":
             policy, pattern = load_policy(args.policy)

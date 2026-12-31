@@ -104,3 +104,9 @@ and the externally downloaded model. Optional local installation:
 
 Roadmap: IT-specific object detection training (printers, PCs, servers, network equipment) and QR scanning, validated AD lab integration, thin-client setup profiles without
 credentials, and deployment planning for remote-management agents.
+
+### Mobile capture (development)
+
+The mobile two-photo capture development prototype is documented in
+[docs/mobile-capture.md](docs/mobile-capture.md). It is local-only and is
+not yet an authenticated corporate service.
