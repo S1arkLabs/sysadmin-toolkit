@@ -61,6 +61,7 @@ def main():
                 for _ in range(2):
                     page.locator("#overview-file").set_input_files(str(ROOT / "examples" / "workspace-cc0.jpg"))
                     page.locator("#label-file").set_input_files(str(ROOT / "examples" / "synthetic-label.png"))
+                    page.locator("#save").click()
                     expect(page.locator("#save-status")).to_contain_text("Photos saved")
                     expect(page.locator("#overview-preview")).to_be_hidden()
                 expect(page.locator("#history .processing")).to_have_count(2)
@@ -71,6 +72,22 @@ def main():
                 expect(page.locator("#quick-review")).not_to_be_visible()
                 assert not errors, errors
                 print("Background queue passed: capture next item, deferred review, preserved images")
+                page.locator('input[name="capture_mode"][value="it"]').check()
+                expect(page.locator("#overview-area")).to_be_hidden()
+                page.locator("#label-file").set_input_files(str(ROOT / "examples" / "synthetic-label.png"))
+                expect(page.locator("#save-status")).to_contain_text("Label saved")
+                page.locator('input[name="usage"][value="unused"]').check()
+                page.locator('input[name="condition"][value="working"]').check()
+                assert app.extensions["inventory_job_tick"]()
+                page.locator("#save").click()
+                expect(page.locator("#save-status")).to_contain_text("Status saved")
+                expect(page.locator("#label-preview")).to_be_hidden()
+                rows=page.request.get(f"http://127.0.0.1:{server.server_port}/api/capture").json()
+                assert rows[0]["usage"]=="unused" and rows[0]["condition"]=="working"
+                assert not rows[0]["overview_sha256"] and rows[0]["label_sha256"]
+                assert not errors, errors
+                print("IT browser passed: single label, state selection during background analysis")
+
                 browser.close()
         finally:
             server.shutdown()

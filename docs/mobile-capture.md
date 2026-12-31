@@ -11,19 +11,23 @@ Open http://127.0.0.1:8765/capture on the same machine. The example branches are
 fictional; their coordinates deliberately do not identify a real business.
 Without a model or Tesseract, the manual two-photo workflow still works.
 
-1. Open the rear-facing camera in the browser or use the native image picker.
-2. Take a general photo of one asset and a different photo of its identification label.
-3. Analysis starts automatically after the second photo. Explicitly labeled manufacturer, model, inventory ID and additional text such as manufacturing date or voltage may be suggested. Edit any field inline if necessary; no per-field confirmation.
-4. Select the branch; the browser can attempt GPS automatically or on request.
-   A fix is accepted only when its uncertainty circle is within one geofence
-   and does not intersect another. If ambiguous, choose the branch manually.
-5. The room is optional. The same branch/room is retained for the next item.
-6. Save. The registry and evidence history are updated in one SQLite transaction.
-   A known new ID and name can be saved directly. Missing identity or duplicate candidates from the mobile UI are saved as pending observations with both images, without creating or changing an authoritative asset. An auditor or administrator can subsequently resolve pending observations; matching an existing ID requires explicit confirmation at review.
+### Capture modes
 
-By default batch mode uploads both images once a branch is selected, then permits the next capture after server acknowledgement. A persistent database-backed worker processes the images. A completed result within two seconds may open a quick review dialog if the user has not started the next item; slower results appear in the queue. Blue means processing, red failed (retry or edit), yellow pending confirmation, green confirmed. Uncheck batch mode to use the synchronous/manual workflow above. Failed jobs retain both photos. A collector can confirm their own queued new asset; duplicate IDs require an auditor. A stopped worker can reclaim abandoned jobs after five minutes. This is a pilot queue, not yet load-tested for multiple branches.
+- **IT equipment:** one label photo. As soon as the branch and photo are available, the batch workflow queues OCR; the operator selects used/not used and working/broken/uncertain while analysis runs. Next item stores these choices; the result can be reviewed immediately if ready or later. No object detector runs without an overview.
+- **Ordinary property:** overview and identification label, optional third photo. Explicitly mark missing label if there is none. Save and continue queues the analysis; the branch and room are retained.
+- **Group inventory:** overview and shared inventory label, optional third photo. Enter quantity (2–999999) and confirm all items legally share one inventory number. Individual identifiers must be registered individually.
+- During review, missing inventory ID for an individual asset can be assigned a visibly temporary ID. Recognition does not decide working condition or usage.
+- The four states are blue processing, yellow pending review, red failed (retry or edit), green confirmed. Quick review appears only when the user has not started the next item.
 
-Automated OCR excludes obvious credential-bearing lines on a best-effort basis, not as guaranteed redaction. Original evidence remains sensitive and must not be published. Training and validation use synthetic or explicitly licensed public material.
+The branch is selected manually or through a GPS fix accepted only when its uncertainty circle lies within one geofence and intersects no other. Room is optional. Camera and GPS require a secure context or localhost.
+
+A private JSON mapping such as `{"special_equipment":"Special equipment"}` can add ordinary-property categories, using `--categories private/categories.json` or setting `INVENTORY_CATEGORIES_CONFIG=/config/categories.json` in the server configuration. These categories inherit the ordinary photo policy. No organization-specific categories are committed. Set `--ocr-lang eng+rus` (or `INVENTORY_OCR_LANG=eng+rus`) after installing the corresponding Tesseract language data. English is the default; recognition quality for real Russian labels is not yet validated.
+
+### Campaigns
+
+Auditors/admins open **Campaigns**, choose a branch and UTC date range, and optionally enter assigned authenticated operator IDs (one per line). Empty assignment means all collectors. The baseline is frozen at creation from the registry; legacy records without site IDs match the configured branch name or its room suffix. Collectors select an available campaign from the capture screen. Closing blocks while there are unconfirmed observations, then freezes a JSON report of found, missing, unexpected and quantity mismatches, including confirmed evidence identifiers. Existing assets require auditor confirmation. Closing does not remove or deactivate missing items; stock reconciliation is a human decision. Reports remain unchanged by subsequent registry edits. Spreadsheet campaign exports, multi-branch scheduling, offline sync, and integrated QR remain future work.
+
+Automated OCR excludes obvious credential-bearing lines on a best-effort basis, not guaranteed redaction. Original evidence remains sensitive and must not be published.
 
 Manufacturer, model and optional description are also stored in the registry and observation history, and exported with CSV/XLSX. OCR suggestions are only taken from explicitly labeled high-confidence lines; the raw text and photos remain available for review.
 
@@ -61,9 +65,7 @@ separate authorization.
 Production timestamps should distinguish device capture time (untrusted),
 server receipt time, and confirmation time. Camera files and EXIF are
 user-provided evidence, not tamper-proof proof of location or capture time.
-Manufacturer/model extraction, multilingual labels, room QR scanning,
-spreadsheet output of observation history, and specialized equipment/furniture
-training and evaluation are future milestones.
+Multilingual label robustness, barcode decoding, room QR scanning, spreadsheet output of observation history, offline capture and specialized equipment/furniture training are future milestones.
 
 ## Tests
 

@@ -208,6 +208,8 @@ def install_auth(app, registry, config):
         if path == "/capture" or path.startswith("/api/capture"):
             # Collector can submit and view only their own observations.
             roles = {"collector", "auditor"} if request.method != "GET" else {"collector", "viewer", "auditor"}
+        elif path == "/campaigns" or path.startswith("/api/campaigns"):
+            roles = {"collector", "viewer", "auditor"} if path == "/api/campaigns" and request.method == "GET" else {"auditor"}
         elif path == "/" or path.startswith("/api/assets") or path.startswith("/api/export") or path == "/api/analyze":
             roles = {"viewer", "auditor"} if request.method == "GET" else {"auditor"}
         else:

@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.10.0 (development) — capture modes and campaigns
+
+- IT single-label capture with independent usage and condition selected during recognition.
+- Ordinary two-photo or explicitly unlabeled capture, optional third image; group quantity with explicit shared inventory ID confirmation.
+- Organization-specific ordinary-property categories from private JSON configuration.
+- Branch campaigns: baseline, operator assignment, reconciliation, immutable closing report.
+- Registry and exports include category, quantity, usage, condition and site ID; backward-compatible migrations.
+
 ## 0.9.0 (development) — queued recognition
 
 - Persistent background photo analysis, fast single-screen review or deferred review.

@@ -186,3 +186,21 @@ def extract_label_fields(words):
     result = {key: next(iter(vals)) if len(vals) == 1 else "" for key, vals in candidates.items()}
     result["description"] = "\n".join(descriptions)[:2000]
     return result
+
+# These explicit product terms are not a model lookup or a substitute for review.
+_LABEL_KINDS = {
+    "network": r"\b(?:router|ethernet switch|network switch|маршрутизатор|коммутатор)\b",
+    "printer": r"\b(?:printer|принтер)\b",
+    "monitor": r"\b(?:monitor|монитор)\b",
+    "computer": r"\b(?:desktop pc|personal computer|system unit|системный блок)\b",
+    "laptop": r"\b(?:laptop|notebook computer|ноутбук)\b",
+    "server": r"\b(?:server|сервер)\b",
+    "cell_phone": r"\b(?:mobile phone|smartphone|смартфон)\b",
+    "telephone": r"\b(?:corded telephone|single line telephone|проводной телефон)\b",
+}
+
+
+def classify_label(words):
+    text = " ".join(w.text for w in safe_label_words(words) if w.confidence >= 80)
+    matches = [key for key, pattern in _LABEL_KINDS.items() if re.search(pattern, text, re.I)]
+    return matches[0] if len(matches) == 1 else ""

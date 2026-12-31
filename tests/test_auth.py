@@ -49,6 +49,23 @@ class AuthTests(unittest.TestCase):
                                      operator="forged", overview=(io.BytesIO((ROOT/"examples/workspace-cc0.jpg").read_bytes()),"a.jpg"),
                                      label=(io.BytesIO((ROOT/"examples/synthetic-label.png").read_bytes()),"b.png")))
 
+    def test_campaign_assignment_and_report_authorization(self):
+        from datetime import datetime, timezone
+        day=datetime.now(timezone.utc).date().isoformat()
+        auditor=self.app.test_client()
+        self.assertEqual(self.login("audit",auditor).status_code,200)
+        r=auditor.post("/api/campaigns",json={"name":"Test","site_id":"demo","starts_on":day,"ends_on":day,"assignees":["local:alice"]},headers={"X-CSRF-Token":self.csrf(auditor,"/")})
+        self.assertEqual(r.status_code,201,r.json)
+        key=r.json["id"]
+        alice=self.app.test_client();bob=self.app.test_client()
+        self.login("alice",alice);self.login("bob",bob)
+        self.assertEqual(len(alice.get("/api/campaigns").json),1)
+        self.assertEqual(bob.get("/api/campaigns").json,[])
+        self.assertEqual(alice.get("/api/campaigns/"+key).status_code,403)
+        self.assertEqual(alice.post("/api/campaigns/"+key+"/close",json={},headers={"X-CSRF-Token":self.csrf(alice,"/capture")}).status_code,403)
+        self.assertEqual(bob.post("/api/capture/queue",headers={"X-CSRF-Token":self.csrf(bob,"/capture")},
+            data={"capture_mode":"it","site_id":"demo","campaign_id":key,"label":(io.BytesIO((ROOT/"examples/synthetic-label.png").read_bytes()),"a.png")}).status_code,400)
+
     def test_password_hash(self):
         from sysadmin_toolkit.auth import hash_password, check_password
         self.assertNotEqual(hash_password(PASSWORD), self.encoded)
