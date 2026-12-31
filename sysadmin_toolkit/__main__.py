@@ -43,6 +43,7 @@ def main(argv=None):
     detect = commands.add_parser("inventory-detect", help="Detect IT equipment in photos using local YOLOX-Tiny")
     detect.add_argument("--image", type=Path, action="append", required=True, help="Image file; repeat for a batch")
     detect.add_argument("--model", type=Path, required=True, help="Verified official YOLOX-Tiny ONNX model")
+    detect.add_argument("--model-manifest", type=Path, help="Verified custom model manifest")
     detect.add_argument("--min-confidence", type=float, default=0.5)
     detect.add_argument("--inventory", type=Path, help="Optionally run image-level OCR matching against inventory")
     detect.add_argument("--ocr-lang", default="eng")
@@ -52,6 +53,7 @@ def main(argv=None):
     web.add_argument("--postgres", action="store_true", help="Use PostgreSQL via SYSADMIN_DATABASE_URL")
     web.add_argument("--auth-config", type=Path, help="Local authentication configuration JSON")
     web.add_argument("--sites", type=Path, help="Local JSON site geofences")
+    web.add_argument("--model-manifest", type=Path, help="Verified custom model manifest")
     web.add_argument("--port", type=int, default=8765)
     web.add_argument("--import-csv", type=Path, help="Seed an empty registry from CSV")
     for command in (plan, diff, vision, detect):
@@ -67,7 +69,7 @@ def main(argv=None):
             dsn = os.getenv("SYSADMIN_DATABASE_URL") if args.postgres else None
             if args.postgres and not dsn:
                 raise InputError("Set SYSADMIN_DATABASE_URL for PostgreSQL")
-            run_web(args.database, args.model, port=args.port, import_csv=args.import_csv, sites=args.sites, auth_config=args.auth_config, postgres_dsn=dsn)
+            run_web(args.database, args.model, port=args.port, import_csv=args.import_csv, sites=args.sites, auth_config=args.auth_config, postgres_dsn=dsn, model_manifest=args.model_manifest)
             return 0
         if args.command == "ad-plan":
             policy, pattern = load_policy(args.policy)
@@ -87,7 +89,7 @@ def main(argv=None):
                 rows.append(dict(image=str(photo), **result))
             payload = json.dumps(rows, indent=2, ensure_ascii=False) + "\n"
         else:
-            detector = EquipmentDetector(args.model)
+            detector = EquipmentDetector(args.model, manifest=args.model_manifest)
             inventory = load_csv(args.inventory, INVENTORY_COLUMNS) if args.inventory else None
             if inventory is not None:
                 build_index(inventory)

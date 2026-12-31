@@ -112,3 +112,5 @@ The mobile two-photo capture development prototype is documented in
 not yet an authenticated corporate service.
 
 Authenticated deployment candidate: [docs/server.md](docs/server.md).
+
+Custom model training and Kaggle: [docs/training.md](docs/training.md).
