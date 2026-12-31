@@ -1,0 +1,59 @@
+"""Command line interface for SysAdmin Toolkit."""
+import argparse
+import csv
+import io
+import json
+import sys
+from pathlib import Path
+
+from . import __version__
+from .core import InputError, INVENTORY_COLUMNS, load_csv, load_policy, plan_ou, inventory_diff
+
+
+def csv_text(rows):
+    # Prevent spreadsheet formula interpretation in untrusted imported values.
+    def safe(value):
+        return "'" + value if value.startswith(("=", "+", "-", "@", "\t", "\r", "\n")) else value
+    stream = io.StringIO(newline="")
+    writer = csv.DictWriter(stream, fieldnames=["name", "current_ou", "target_ou", "status", "reason"])
+    writer.writeheader()
+    writer.writerows({k: safe(v) for k, v in row.items()} for row in rows)
+    return stream.getvalue()
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description="Review-only AD planning and inventory comparison")
+    parser.add_argument("--version", action="version", version=__version__)
+    commands = parser.add_subparsers(dest="command", required=True)
+    plan = commands.add_parser("ad-plan", help="Plan OU moves from an exported computer list")
+    plan.add_argument("--computers", required=True, type=Path)
+    plan.add_argument("--policy", required=True, type=Path)
+    plan.add_argument("--format", choices=("json", "csv"), default="json")
+    diff = commands.add_parser("inventory-diff", help="Compare inventory snapshots")
+    diff.add_argument("--before", required=True, type=Path)
+    diff.add_argument("--after", required=True, type=Path)
+    for command in (plan, diff):
+        command.add_argument("--output", type=Path, help="New output file (never overwrites)")
+    args = parser.parse_args(argv)
+    try:
+        if args.command == "ad-plan":
+            policy, pattern = load_policy(args.policy)
+            rows = plan_ou(load_csv(args.computers, ("name", "current_ou")), policy, pattern)
+            payload = csv_text(rows) if args.format == "csv" else json.dumps(rows, indent=2, ensure_ascii=False) + "\n"
+        else:
+            rows = inventory_diff(load_csv(args.before, INVENTORY_COLUMNS),
+                                  load_csv(args.after, INVENTORY_COLUMNS))
+            payload = json.dumps(rows, indent=2, ensure_ascii=False) + "\n"
+        if args.output:
+            with args.output.open("x", encoding="utf-8", newline="") as output:
+                output.write(payload)
+        else:
+            sys.stdout.write(payload)
+        return 0
+    except (OSError, ValueError, csv.Error) as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

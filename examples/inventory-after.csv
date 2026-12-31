@@ -1,0 +1,4 @@
+asset_id,kind,name,location,address
+PRN-001,printer,Office printer,Branch,192.0.2.20
+PC-001,computer,Reception workstation,HQ,192.0.2.11
+TC-001,thin-client,Reception thin client,HQ,192.0.2.13

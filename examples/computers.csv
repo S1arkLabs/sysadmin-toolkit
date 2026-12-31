@@ -1,0 +1,6 @@
+name,current_ou
+PC-HQ-001-S,"OU=Staff,OU=Headquarters,OU=Workstations,DC=example,DC=test"
+PC-BR-002-T,"CN=Computers,DC=example,DC=test"
+PC-HQ-003-K,
+PC-XX-004-S,"CN=Computers,DC=example,DC=test"
+LEGACY01,"CN=Computers,DC=example,DC=test"

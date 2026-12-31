@@ -1,0 +1,12 @@
+{
+  "hostname_pattern": "PC-(?P<site>[A-Z]{2})-[0-9]{3}-(?P<role>[A-Z])",
+  "sites": {
+    "HQ": "OU=Headquarters,OU=Workstations,DC=example,DC=test",
+    "BR": "OU=Branch,OU=Workstations,DC=example,DC=test"
+  },
+  "roles": {
+    "S": "OU=Staff",
+    "T": "OU=ThinClients",
+    "K": "OU=Kiosks"
+  }
+}

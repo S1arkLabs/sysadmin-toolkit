@@ -1,0 +1,4 @@
+asset_id,kind,name,location,address
+PRN-001,printer,Office printer,HQ,192.0.2.10
+PC-001,computer,Reception workstation,HQ,192.0.2.11
+PC-002,computer,Old workstation,HQ,192.0.2.12
