@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.0 — public version
+
+- Optional offline neural OCR with Tesseract LSTM.
+- Inventory matching by asset ID and labeled manufacturer serial, with ambiguity reporting.
+- Synthetic label fixture, vision documentation and real OCR integration tests.
+
 ## 0.1.0 — initial public version
 
 - Offline Active Directory OU planning from CSV exports.

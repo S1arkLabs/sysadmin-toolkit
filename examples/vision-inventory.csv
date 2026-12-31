@@ -1,0 +1,3 @@
+asset_id,kind,name,location,address,serial_number
+PRN-001,printer,Office printer,HQ,192.0.2.10,DEMO123456
+TC-456,thin-client,Reception thin client,Branch,192.0.2.13,DEMO876543

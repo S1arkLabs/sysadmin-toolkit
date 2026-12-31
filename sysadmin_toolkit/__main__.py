@@ -7,6 +7,7 @@ import sys
 from pathlib import Path
 
 from . import __version__
+from .vision import recognize, match_photo, build_index
 from .core import InputError, INVENTORY_COLUMNS, load_csv, load_policy, plan_ou, inventory_diff
 
 
@@ -22,7 +23,7 @@ def csv_text(rows):
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(description="Review-only AD planning and inventory comparison")
+    parser = argparse.ArgumentParser(description="Review-only AD planning, inventory comparison and local OCR")
     parser.add_argument("--version", action="version", version=__version__)
     commands = parser.add_subparsers(dest="command", required=True)
     plan = commands.add_parser("ad-plan", help="Plan OU moves from an exported computer list")
@@ -32,7 +33,13 @@ def main(argv=None):
     diff = commands.add_parser("inventory-diff", help="Compare inventory snapshots")
     diff.add_argument("--before", required=True, type=Path)
     diff.add_argument("--after", required=True, type=Path)
-    for command in (plan, diff):
+    vision = commands.add_parser("inventory-vision", help="Recognize asset labels in photos with local LSTM OCR")
+    vision.add_argument("--image", type=Path, action="append", required=True, help="Image file; repeat for a batch")
+    vision.add_argument("--inventory", type=Path, required=True)
+    vision.add_argument("--lang", default="eng", help="Installed Tesseract languages, e.g. eng+rus")
+    vision.add_argument("--min-confidence", type=float, default=80)
+    vision.add_argument("--timeout", type=int, default=30, help="Maximum OCR seconds per image")
+    for command in (plan, diff, vision):
         command.add_argument("--output", type=Path, help="New output file (never overwrites)")
     args = parser.parse_args(argv)
     try:
@@ -40,9 +47,18 @@ def main(argv=None):
             policy, pattern = load_policy(args.policy)
             rows = plan_ou(load_csv(args.computers, ("name", "current_ou")), policy, pattern)
             payload = csv_text(rows) if args.format == "csv" else json.dumps(rows, indent=2, ensure_ascii=False) + "\n"
-        else:
+        elif args.command == "inventory-diff":
             rows = inventory_diff(load_csv(args.before, INVENTORY_COLUMNS),
                                   load_csv(args.after, INVENTORY_COLUMNS))
+            payload = json.dumps(rows, indent=2, ensure_ascii=False) + "\n"
+        else:
+            inventory = load_csv(args.inventory, INVENTORY_COLUMNS)
+            build_index(inventory)
+            rows = []
+            for photo in args.image:
+                words = recognize(photo, lang=args.lang, timeout=args.timeout)
+                result = match_photo(words, inventory, minimum_confidence=args.min_confidence)
+                rows.append(dict(image=str(photo), **result))
             payload = json.dumps(rows, indent=2, ensure_ascii=False) + "\n"
         if args.output:
             with args.output.open("x", encoding="utf-8", newline="") as output:

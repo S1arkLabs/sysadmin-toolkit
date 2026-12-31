@@ -1,6 +1,8 @@
 # Security
 
-The toolkit processes local files and makes no network requests. Treat policies as
+The toolkit processes local files and makes no network requests. Optional vision
+invokes the locally installed Tesseract binary; keep the engine up to date,
+and only process authorized images. Raw OCR reports may contain confidential data. Treat policies as
 trusted local input. Reports may contain sensitive infrastructure details; keep
 them outside version control and use appropriate permissions. Do not share real
 inventory in issues. CSV report output applies basic formula escaping; JSON is

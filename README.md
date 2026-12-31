@@ -1,17 +1,19 @@
 # SysAdmin Toolkit
 
 Offline, review-first tools for IT administrators managing Windows endpoints,
-Active Directory and mixed device inventories. No credentials, network scan,
-directory connection, or runtime dependencies.
+Active Directory and mixed device inventories. No credentials, network scan or directory connection. The core has no runtime dependencies; optional local vision uses Tesseract.
 
 [Русская документация](docs/README.ru.md) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md)
 
-## What works in v0.1.0
+## What works in v0.2.0
 
 - **AD OU planner:** map a computer naming convention to site and role OUs;
   export move candidates, existing placements and exceptions for human review.
 - **Inventory diff:** compare two CSV snapshots by stable asset ID; detect
   additions, missing entries, changes of location, address, name or device type.
+- **Inventory Vision:** local LSTM OCR reads photographed asset labels and
+  proposes matches by exact asset ID or explicitly labeled manufacturer serial.
+  [Installation and usage](docs/vision.md).
 - JSON output for automation; spreadsheet-friendly CSV for AD plans.
 
 This is an offline planner, not an AD management console. It does not apply
@@ -29,7 +31,14 @@ python -m sysadmin_toolkit inventory-diff --before examples/inventory-before.csv
 python -m unittest discover -s tests -v
 ```
 
-The samples use fictional names and documentation-only IPs.
+The samples use fictional names and documentation-only IPs. The optional OCR demo
+requires Tesseract 5 with English traineddata:
+
+```sh
+python -m sysadmin_toolkit inventory-vision --image examples/synthetic-label.png --inventory examples/vision-inventory.csv
+```
+
+The OCR report is review-only and never updates the inventory. See [vision documentation](docs/vision.md) for limitations and installation.
 
 The first command produces one keep, one move candidate, and three review
 records. Inventory diff reports one added device, one missing device and one
@@ -64,8 +73,9 @@ No real organization data should be committed to this repository.
 ## Development
 
 Run the tests above. CI is configured for Windows and Linux with Python 3.10,
-3.12 and 3.13; actual CI runs begin after hosting. Optional local installation:
+3.12 and 3.13; Linux CI installs Tesseract for real OCR tests. Windows CI
+runs the core tests and skips OCR integration when Tesseract is unavailable. Optional local installation:
 `python -m pip install .`. License: MIT.
 
-Roadmap: validated AD lab integration, thin-client setup profiles without
+Roadmap: visual device classification and QR scanning, validated AD lab integration, thin-client setup profiles without
 credentials, and deployment planning for remote-management agents.
