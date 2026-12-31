@@ -141,3 +141,34 @@ def match_photo(words, inventory, *, minimum_confidence=80):
         "minimum_confidence": minimum_confidence,
         "review_required": True,
     }
+
+
+# Only explicitly labeled, high-confidence lines are proposed as metadata.
+# No dates or technical values are invented from object appearance.
+_LABEL_FIELDS = {
+    "manufacturer": re.compile(r"^(?:manufacturer|brand|manufactured by|производитель|изготовитель)\s*[:=]\s*(.+)$", re.I),
+    "asset_id": re.compile(r"^(?:asset(?: id| number| no\.?)?|inventory(?: id| number| no\.?)?|инвентарный номер|инв\.? номер)\s*[:=]\s*([A-Za-z0-9][A-Za-z0-9._/-]{0,63})$", re.I),
+    "model": re.compile(r"^(?:model(?: number| no\.?)?|модель)\s*[:=]\s*(.+)$", re.I),
+}
+_DESCRIPTION = re.compile(r"^(?:manufactur(?:e|ing) date|date of manufacture|mfg\.? date|production date|date code|дата изготовления|дата производства|год выпуска|made in|country of origin|страна производства|input|output|rated voltage|voltage|power|rated power|frequency|capacity|part number|p/n|напряжение|мощность|частота|ёмкость)\s*[:=]\s*(.+)$", re.I)
+
+
+def extract_label_fields(words):
+    candidates = {"manufacturer": set(), "model": set(), "asset_id": set()}
+    descriptions = []
+    lines = {}
+    for word in words:
+        lines.setdefault(word.line, []).append(word)
+    for line in lines.values():
+        if any(word.confidence < 80 for word in line):
+            continue
+        text = " ".join(word.text for word in line).strip()
+        for key, pattern in _LABEL_FIELDS.items():
+            match = pattern.fullmatch(text)
+            if match and 0 < len(match[1]) <= 250:
+                candidates[key].add(match[1])
+        if _DESCRIPTION.fullmatch(text) and len(text) <= 250 and text not in descriptions:
+            descriptions.append(text)
+    result = {key: next(iter(vals)) if len(vals) == 1 else "" for key, vals in candidates.items()}
+    result["description"] = "\n".join(descriptions)[:2000]
+    return result

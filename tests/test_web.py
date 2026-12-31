@@ -14,7 +14,7 @@ HAS_DETECTION = all(importlib.util.find_spec(m) for m in ("onnxruntime", "numpy"
 
 def record(**kwargs):
     return dict(asset_id="PC-001", kind="computer", name="Reception", location="HQ",
-                address="192.0.2.10", serial_number="DEMO1234", **kwargs)
+                address="192.0.2.10", serial_number="DEMO1234", manufacturer="", model="", description="", **kwargs)
 
 
 @unittest.skipUnless(HAS_WEB, "optional web dependencies unavailable")

@@ -10,12 +10,12 @@
   <script defer src="{{ url_for('static', filename='capture.js') }}"></script>
   {% if identity %}<script defer src="{{ url_for('static', filename='session.js') }}"></script>{% endif %}
 </head>
-<body>
+<body data-can-review="{{ 'true' if can_review else 'false' }}">
 <header class="topbar"><a class="brand" href="/"><span class="brand-mark">S1</span><span>S1arkLabs <small>Inventory AI</small></span></a>{% if identity %}<div class="actions"><span>{{ identity.display_name }}</span><button id="logout" type="button" class="secondary">Sign out</button></div>{% else %}<span class="version">Local demo · v{{ version }}</span>{% endif %}</header>
 <main class="capture-main">
   <div class="overview"><div><h1>{{ "Inventory capture" if can_capture else "Observation history" }}</h1><p>{{ "Photograph one item and its identification label." if can_capture else "Review equipment evidence." }}</p></div><a class="secondary" href="/">Registry</a></div>
   <form id="capture-form" class="panel capture-form" {% if not can_capture %}hidden{% endif %}>
-    <div class="panel-header"><div><h2>Photographs</h2><p>Both photos are kept with the completed observation.</p></div></div>
+    <div class="panel-header"><div><h2>Photographs</h2><p>Both photos are kept. Unclear identifiers go to review.</p></div></div>
     <div class="capture-photos">
       <section class="capture-photo">
         <h3>1. Equipment</h3>
@@ -31,16 +31,19 @@
       </section>
     </div>
     <div class="capture-content">
-      <button type="button" id="analyze" class="secondary" {% if not detector and not ocr %}disabled{% endif %}>Analyze both photos</button>
-      <p class="hint">{% if not detector and not ocr %}Vision engines unavailable. Enter details manually.{% else %}Review suggested results before saving.{% endif %}</p>
+      <button type="button" id="analyze" class="secondary" {% if not detector and not ocr %}disabled{% endif %}>Reanalyze photos</button>
+      <p class="hint">{% if not detector and not ocr %}Vision engines unavailable. Enter details manually.{% else %}Analysis starts automatically after both photos. Tap any field to edit.{% endif %}</p>
       <div id="analysis" class="status" role="status"></div>
       <pre id="recognized" hidden></pre>
       <h2>Equipment details</h2>
       <div class="form-grid">
-        <label>Asset ID<input name="asset_id" required maxlength="64" placeholder="ASSET-001"></label>
+        <label>Asset ID<input name="asset_id" maxlength="64" placeholder="ASSET-001"></label>
         <label>Category<select name="kind" required><option value="other">Other</option>{% for kind in kinds if kind != 'other' %}<option value="{{ kind }}">{{ kind.replace('_',' ').replace('-',' ') }}</option>{% endfor %}</select></label>
-        <label class="full">Name<input name="name" required maxlength="250"></label>
+        <label class="full">Name<input name="name" maxlength="250"></label>
         <label class="full">Serial number (optional)<input name="serial_number" maxlength="250"></label>
+        <label>Manufacturer (optional)<input name="manufacturer" maxlength="250"></label>
+        <label>Model (optional)<input name="model" maxlength="250"></label>
+        <label class="full">Description (optional)<textarea name="description" rows="3" maxlength="2000" placeholder="Manufacturing date, specifications, observations"></textarea></label>
       </div>
       <h2>Location</h2>
       <div class="form-grid">

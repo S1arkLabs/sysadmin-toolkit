@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.8.0 (development) — streamlined label capture
+
+- Manufacturer, model and optional multiline description with conservative labeled OCR suggestions.
+- Automatic analysis when the second photo arrives; inline edits and one save.
+- Missing identity or duplicate observations can be saved for later review with original photos.
+- Review is role-gated; SQLite/PostgreSQL metadata migrations retain old records.
+
 ## 0.7.0 (development) — custom model training workflow
 
 - Dataset provenance, split leakage, bounding-box and class validation.

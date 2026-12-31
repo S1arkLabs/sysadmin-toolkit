@@ -40,9 +40,8 @@ def main():
                 page.locator("#overview-preview").wait_for()
                 page.locator("#overview-file").set_input_files(str(ROOT / "examples" / "workspace-cc0.jpg"))
                 page.locator("#label-file").set_input_files(str(ROOT / "examples" / "synthetic-label.png"))
-                if not page.locator("#analyze").is_disabled():
-                    page.locator("#analyze").click()
-                    expect(page.locator("#analysis")).to_contain_text("Review result",timeout=20000)
+                if page.locator("#analyze").is_enabled() or page.locator("#analysis").inner_text():
+                    expect(page.locator("#analysis")).to_contain_text("Analysis complete",timeout=20000)
                 page.get_by_label("Asset ID").fill("DEMO-001")
                 page.get_by_label("Name", exact=True).fill("Workstation")
                 if page.locator("#site").input_value() != "demo-a" and page.locator("#gps").is_enabled():

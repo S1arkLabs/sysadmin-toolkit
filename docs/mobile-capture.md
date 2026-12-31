@@ -13,13 +13,15 @@ Without a model or Tesseract, the manual two-photo workflow still works.
 
 1. Open the rear-facing camera in the browser or use the native image picker.
 2. Take a general photo of one asset and a different photo of its identification label.
-3. Analyze to get object and OCR candidates, then confirm the details.
+3. Analysis starts automatically after the second photo. Explicitly labeled manufacturer, model, inventory ID and additional text such as manufacturing date or voltage may be suggested. Edit any field inline if necessary; no per-field confirmation.
 4. Select the branch; the browser can attempt GPS automatically or on request.
    A fix is accepted only when its uncertainty circle is within one geofence
    and does not intersect another. If ambiguous, choose the branch manually.
 5. The room is optional. The same branch/room is retained for the next item.
 6. Save. The registry and evidence history are updated in one SQLite transaction.
-   An existing asset ID requires explicit confirmation before updating the registry.
+   A known new ID and name can be saved directly. Missing identity or duplicate candidates from the mobile UI are saved as pending observations with both images, without creating or changing an authoritative asset. An auditor or administrator can subsequently resolve pending observations; matching an existing ID requires explicit confirmation at review.
+
+Manufacturer, model and optional description are also stored in the registry and observation history, and exported with CSV/XLSX. OCR suggestions are only taken from explicitly labeled high-confidence lines; the raw text and photos remain available for review.
 
 The original files (JPEG, PNG or WebP) are saved as database BLOBs together with
 SHA-256 hashes, server UTC receipt time, site, location source, room and a

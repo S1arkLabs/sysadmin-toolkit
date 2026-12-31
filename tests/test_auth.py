@@ -72,6 +72,7 @@ class AuthTests(unittest.TestCase):
         self.assertEqual(self.client.get("/api/capture").json[0]["operator"],"local:alice")
         self.assertEqual(self.client.get("/api/assets").status_code,403)
         self.assertEqual(self.client.get("/api/export.xlsx").status_code,403)
+        self.assertEqual(self.client.post("/api/capture/"+result.json["id"]+"/resolve",json={},headers={"X-CSRF-Token":self.csrf(self.client,"/capture")}).status_code,403)
         bob = self.app.test_client()
         self.assertEqual(self.login("bob",bob).status_code,200)
         self.assertEqual(bob.get("/api/capture").json,[])
