@@ -5,7 +5,7 @@ Active Directory and mixed device inventories. No credentials, network scan or d
 
 [Русская документация](docs/README.ru.md) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md)
 
-## What works in v0.3.0
+## What works in v0.4.0
 
 - **AD OU planner:** map a computer naming convention to site and role OUs;
   export move candidates, existing placements and exceptions for human review.
@@ -17,6 +17,9 @@ Active Directory and mixed device inventories. No credentials, network scan or d
 - **Inventory Detect:** detect laptops, display candidates, mice, keyboards and
   phones with local YOLOX-Tiny object detection; review bounding boxes and counts.
   [Installation and usage](docs/detection.md).
+- **Inventory AI web dashboard:** local photo analysis, reviewable bounding
+  boxes, persistent SQLite equipment registry, editing, search, CSV and XLSX
+  exports. [Web setup and limitations](docs/web.md).
 - JSON output for automation; spreadsheet-friendly CSV for AD plans.
 
 This is an offline planner, not an AD management console. It does not apply
@@ -55,6 +58,15 @@ python -m pip install ".[detection]"
 python -m sysadmin_toolkit inventory-detect --model models/yolox_tiny.onnx --image examples/workspace-cc0.jpg
 ```
 
+Run the local browser dashboard (install optional packages first):
+
+```sh
+python -m pip install ".[web,detection]"
+python -m sysadmin_toolkit web --model models/yolox_tiny.onnx
+```
+
+Open http://127.0.0.1:8765. The local-only app is not a multi-user server.
+
 ## Input format
 
 AD CSV: `name,current_ou` (current parent distinguished name, not full computer DN).
@@ -86,8 +98,7 @@ No real organization data should be committed to this repository.
 Run the tests above. CI is configured for Windows and Linux with Python 3.10,
 3.12 and 3.13; Linux CI installs Tesseract for real OCR tests. Windows CI
 runs the core tests and skips OCR integration when Tesseract is unavailable.
-An additional Linux job tests detector preprocessing and decoding with optional
-packages; real YOLOX inference can be tested locally with the supplied fixture
+Additional Linux jobs test detector preprocessing, decoding, and the web registry API with optional packages; real YOLOX inference can be tested locally with the supplied fixture
 and the externally downloaded model. Optional local installation:
 `python -m pip install .`. License: MIT.
 

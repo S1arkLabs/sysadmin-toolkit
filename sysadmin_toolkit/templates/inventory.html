@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="csrf-token" content="{{ csrf }}">
+  <title>Inventory AI · S1arkLabs</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='inventory.css') }}">
+  <script defer src="{{ url_for('static', filename='inventory.js') }}"></script>
+</head>
+<body>
+  <header class="topbar">
+    <a class="brand" href="/" aria-label="Inventory AI home"><span class="brand-mark">S1</span><span>S1arkLabs <small>Inventory AI</small></span></a>
+    <div class="topbar-right"><span class="local-status"><i></i>Local workspace</span><span class="version">v{{ version }}</span></div>
+  </header>
+  <div class="shell">
+    <aside class="sidebar">
+      <nav aria-label="Workspace">
+        <a class="nav-link" href="#overview">Overview</a>
+        <a class="nav-link" href="#scan">Photo analysis</a>
+        <a class="nav-link" href="#registry">Equipment registry</a>
+      </nav>
+      <div class="side-bottom"><span>VISION ENGINES</span><div><i class="indicator {{ 'on' if detector else '' }}"></i>YOLOX-Tiny <small>{{ 'Ready' if detector else 'Not configured' }}</small></div><div><i class="indicator {{ 'on' if ocr else '' }}"></i>Tesseract OCR <small>{{ 'Ready' if ocr else 'Not installed' }}</small></div></div>
+    </aside>
+    <main>
+      <section id="overview" class="overview">
+        <div><h1>Equipment inventory</h1><p>Identify equipment from a photo, review the results and maintain your local registry.</p></div>
+        <button id="new-asset" class="primary">+ Add equipment</button>
+      </section>
+      <div class="stats" aria-label="Inventory totals">
+        <article><span>Total assets</span><strong id="total-count">—</strong><small>Confirmed records</small></article>
+        <article><span>Equipment types</span><strong id="type-count">—</strong><small>Across the registry</small></article>
+        <article><span>Locations</span><strong id="location-count">—</strong><small>Assigned locations</small></article>
+      </div>
+      <section id="scan" class="panel">
+        <div class="panel-header"><div><h2>Photo analysis</h2><p>Detect objects and read asset labels without sending photos to a cloud service.</p></div></div>
+        <div class="scan-grid">
+          <div class="photo-column">
+            <label id="drop-zone" class="drop-zone" for="image-input">
+              <input id="image-input" type="file" accept="image/png,image/jpeg,image/webp,image/bmp,image/tiff">
+              <span class="upload-mark" aria-hidden="true">↑</span><strong>Choose a photo</strong><span>or drag and drop an image</span><small>PNG, JPG, WebP · up to 20 MB</small>
+            </label>
+            <div id="preview" hidden class="preview"><canvas id="photo-canvas" aria-label="Photo and detected bounding boxes"></canvas><div class="preview-caption"><span id="photo-name"></span><button id="clear-photo" type="button" class="text-button">Remove photo</button></div></div>
+            <form id="scan-form" class="scan-form">
+              <fieldset><legend>Analysis methods</legend>
+                <label class="check"><input id="use-detection" type="checkbox" {% if detector %}checked{% else %}disabled{% endif %}> Object detection {% if not detector %}<small>Requires model on startup</small>{% endif %}</label>
+                <label class="check"><input id="use-ocr" type="checkbox" {% if ocr %}checked{% else %}disabled{% endif %}> Label OCR {% if not ocr %}<small>Requires Tesseract</small>{% endif %}</label>
+              </fieldset>
+              <div class="settings"><label for="confidence">Detection score <output id="score-output">50%</output><input id="confidence" type="range" min="10" max="95" value="50" {% if not detector %}disabled{% endif %}></label><label for="ocr-lang">OCR language<select id="ocr-lang" {% if not ocr %}disabled{% endif %}><option value="eng">English</option><option value="eng+rus">English + Russian</option></select></label></div>
+              <button type="submit" id="analyze-button" class="primary" disabled>Analyze photo</button>
+            </form>
+          </div>
+          <div class="results-column">
+            <div class="results-heading"><h3>Review results</h3><span id="result-count" class="quiet-badge">Not analyzed</span></div>
+            <div id="scan-status" role="status" class="status"></div>
+            <div id="results" class="empty-state"><div class="empty-symbol" aria-hidden="true">◎</div><strong>Start with a photo</strong><p>Detected objects and label matches will appear here. Review each candidate before adding it.</p></div>
+          </div>
+        </div>
+      </section>
+      <section id="registry" class="panel">
+        <div class="panel-header registry-header"><div><h2>Equipment registry</h2><p>Confirmed records stored on this computer.</p></div><div class="actions"><a href="/api/export.csv" class="secondary">CSV</a><a href="/api/export.xlsx" class="secondary">Export Excel</a></div></div>
+        <div id="registry-status" role="status" class="status"></div>
+        <div class="table-toolbar"><label class="sr-only" for="search">Search equipment</label><input id="search" type="search" placeholder="Search ID, name, location or serial…"><label class="sr-only" for="kind-filter">Filter by equipment type</label><select id="kind-filter"><option value="">All types</option>{% for kind in kinds %}<option value="{{ kind }}">{{ kind.replace('_',' ').replace('-',' ') }}</option>{% endfor %}</select><span id="filtered-count"></span></div>
+        <div class="table-wrapper"><table><thead><tr><th>Asset ID</th><th>Type</th><th>Name</th><th>Location</th><th>Address</th><th>Serial</th><th><span class="sr-only">Action</span></th></tr></thead><tbody id="registry-body"></tbody></table></div>
+      </section>
+    </main>
+  </div>
+  <dialog id="asset-dialog">
+    <form id="asset-form">
+      <div class="dialog-heading"><div><h2 id="asset-heading">Add equipment</h2><p>Confirm the values before saving to the registry.</p></div><button type="button" class="close-button" id="close-dialog" aria-label="Close">×</button></div>
+      <div id="asset-status" role="status" class="status"></div>
+      <div class="form-grid">
+        <label>Asset ID<input name="asset_id" required maxlength="64" placeholder="PC-001"></label>
+        <label>Type<select name="kind" required>{% for kind in kinds %}<option value="{{ kind }}">{{ kind.replace('_',' ').replace('-',' ') }}</option>{% endfor %}</select></label>
+        <label class="full">Equipment name<input name="name" required maxlength="250"></label>
+        <label>Location<input name="location" maxlength="250" placeholder="Office 201"></label>
+        <label>Address<input name="address" maxlength="250" placeholder="IP or hostname"></label>
+        <label class="full">Serial number<input name="serial_number" maxlength="250"></label>
+      </div>
+      <div class="dialog-actions"><button type="button" id="cancel-dialog" class="secondary">Cancel</button><button type="submit" class="primary">Save equipment</button></div>
+    </form>
+  </dialog>
+</body>
+</html>

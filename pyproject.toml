@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "sysadmin-toolkit"
-version = "0.3.0"
+version = "0.4.0"
 description = "Offline AD OU planning, inventory drift detection and local computer vision"
 readme = "README.md"
 requires-python = ">=3.10"
@@ -13,8 +13,14 @@ dependencies = []
 [project.optional-dependencies]
 detection = ["numpy>=1.24,<3", "Pillow>=10,<14", "onnxruntime>=1.17,<2"]
 
+web = ["Flask>=3.1,<4", "Pillow>=10,<14", "openpyxl>=3.1,<4"]
+browser-test = ["playwright>=1.50,<2"]
+
 [project.scripts]
 sysadmin-toolkit = "sysadmin_toolkit.__main__:main"
 
 [tool.setuptools]
 packages = ["sysadmin_toolkit"]
+
+[tool.setuptools.package-data]
+sysadmin_toolkit = ["templates/*.html", "static/*.css", "static/*.js"]

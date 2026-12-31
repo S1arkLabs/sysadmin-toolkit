@@ -11,3 +11,8 @@ preferred for machine processing.
 Before public launch, configure GitHub private vulnerability reporting.
 Until that channel exists, do not post exploit details or sensitive data publicly;
 contact the maintainer privately through an agreed channel.
+
+The optional web dashboard is loopback-only and single-user, without authentication.
+Do not expose it on a LAN or via a public tunnel. It has host and CSRF checks,
+size limits and security headers, but is not a hardened multi-user service.
+The SQLite registry is private; keep backups outside version control.

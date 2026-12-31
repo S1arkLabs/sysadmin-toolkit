@@ -46,10 +46,22 @@ def main(argv=None):
     detect.add_argument("--min-confidence", type=float, default=0.5)
     detect.add_argument("--inventory", type=Path, help="Optionally run image-level OCR matching against inventory")
     detect.add_argument("--ocr-lang", default="eng")
+    web = commands.add_parser("web", help="Run the local inventory web dashboard")
+    web.add_argument("--database", type=Path, default=Path("private/inventory.sqlite3"))
+    web.add_argument("--model", type=Path, help="Pinned YOLOX-Tiny model for optional detection")
+    web.add_argument("--port", type=int, default=8765)
+    web.add_argument("--import-csv", type=Path, help="Seed an empty registry from CSV")
     for command in (plan, diff, vision, detect):
         command.add_argument("--output", type=Path, help="New output file (never overwrites)")
     args = parser.parse_args(argv)
     try:
+        if args.command == "web":
+            try:
+                from .web import run_web
+            except ImportError as exc:
+                raise InputError("Install web dependencies with: python -m pip install '.[web]'") from exc
+            run_web(args.database, args.model, port=args.port, import_csv=args.import_csv)
+            return 0
         if args.command == "ad-plan":
             policy, pattern = load_policy(args.policy)
             rows = plan_ou(load_csv(args.computers, ("name", "current_ou")), policy, pattern)

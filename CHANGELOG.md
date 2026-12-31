@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.4.0 — local web dashboard
+
+- Local-only Flask inventory interface with image upload, YOLOX bounding boxes and OCR review.
+- Persistent SQLite registry, explicit create/edit, search/filter, CSV and XLSX exports.
+- Transactional initial CSV import, host/CSRF checks and security headers.
+- Web API and optional real photo inference tests; browser smoke test.
+
 ## 0.3.0 — public version
 
 - Optional CPU-based YOLOX-Tiny object detection for five IT-related COCO classes.
