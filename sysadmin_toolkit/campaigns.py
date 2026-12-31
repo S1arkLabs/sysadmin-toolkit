@@ -1,9 +1,10 @@
 """Branch-scoped inventory campaigns with frozen baseline and closing report."""
+import io
 import json
 import secrets
 from datetime import date, datetime, timezone
 
-from flask import abort, g, jsonify, render_template, request, session
+from flask import abort, g, jsonify, render_template, request, send_file, session
 
 from .auth import allowed
 from .core import InputError
@@ -110,6 +111,45 @@ def register_campaigns(app,registry,sites):
             row=conn.execute("SELECT * FROM campaigns WHERE id=?",(key,)).fetchone()
             if not row: abort(404)
             return jsonify(id=key,name=row["name"],status=row["status"],report=json.loads(row["snapshot"]) if row["status"]=="closed" else report(conn,row))
+
+    @app.get("/api/campaigns/<key>/export.xlsx")
+    def export(key):
+        if not manager(): abort(403)
+        with registry.connect() as conn:
+            row=conn.execute("SELECT * FROM campaigns WHERE id=?",(key,)).fetchone()
+            if not row: abort(404)
+            if row["status"]!="closed":
+                return jsonify(error="Close the campaign to export its frozen report"),409
+            data=json.loads(row["snapshot"])
+            title=row["name"]
+        from openpyxl import Workbook
+        wb=Workbook()
+        sheet=wb.active
+        sheet.title="Summary"
+        def add_row(ws,values):
+            ws.append([str(v) if v is not None else "" for v in values])
+            for cell in ws[ws.max_row]:
+                cell.data_type="s"  # Never interpret recorded values as Excel formulas.
+        for pair in (("Campaign",title),("Expected",data["expected"]),("Found",data["found"]),
+                     ("Pending",data["pending"]),("Closed at",data["closed_at"]),("Closed by",data["closed_by"])):
+            add_row(sheet,pair)
+        base=("asset_id","name","kind","manufacturer","model","serial_number","mac_addresses","quantity","usage","condition")
+        for label,field,columns in (
+            ("Missing","missing",base),("Unexpected","unexpected",base+("room","operator","recorded_at")),
+            ("Quantity mismatches","quantity_mismatches",("asset_id","expected","observed")),
+            ("Observations","observations",base+("room","operator","recorded_at","resolved_at"))):
+            ws=wb.create_sheet(label)
+            add_row(ws,columns)
+            for record in data[field]:
+                add_row(ws,[record.get(c,"") for c in columns])
+            ws.freeze_panes="A2"
+            ws.auto_filter.ref=ws.dimensions
+        stream=io.BytesIO()
+        wb.save(stream)
+        stream.seek(0)
+        return send_file(stream,as_attachment=True,download_name=f"campaign-{key}.xlsx",
+                         mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                         max_age=0)
 
     @app.post("/api/campaigns/<key>/close")
     def close(key):

@@ -78,3 +78,47 @@ python scripts/check_capture_browser.py --model models/yolox_tiny.onnx
 
 The smoke test uses a simulated camera, synthetic label and public sample
 photo, browser-emulated GPS, and a disposable SQLite database.
+
+## Pilot outbox and room QR (0.12)
+
+Batch capture stores the photo payload in IndexedDB before upload. A per-operator
+random capture key makes retries safe after a lost response. An IT label may be
+uploaded before the state is selected; the immutable payload and state are
+replayed separately. A reload after reconnect recovers an unfinished IT draft.
+Use **Sync saved captures** to retry; the app also retries while the page is open.
+Errors retain the local evidence. Manual (non-batch) capture remains online-only.
+
+Keep the application open while disconnected; a fully offline first load or
+reload is not supported. The authenticated page must load again before syncing.
+Browser storage is not encrypted by the app and can be evicted by the browser;
+use managed tablets with device encryption, adequate storage, a dedicated
+browser profile and one active capture tab. Do not clear browser data until the
+queue is empty. Sign-out warns about outstanding records; only the same account
+can sync them. This is app-level partitioning, not protection from local device
+administrators. A closed campaign or invalid data may block a queued item:
+retain the device data and contact the auditor rather than repeatedly creating
+new observations. The authoritative timestamp is server receipt time, not an
+unverified device clock.
+
+Select English or Русский from the capture page; API values remain the same.
+Some server errors, equipment type names and the administrative registry remain
+English in this development version.
+
+Add optional room mappings to an organization's private sites JSON, e.g.
+`"rooms": {"r101":"Room 101"}` in a site with ID `demo-a`.
+Print a QR encoding **plain text** `S1ARKROOM:v1:demo-a:r101` using an offline
+QR generator. The capture page scans a photo using the optional `labels`
+dependency and accepts only known site/room pairs. No QR URL is opened.
+A QR is a location hint, not authentication or proof of presence; confirm the
+location and fall back to manual branch or GPS when needed.
+
+Closed campaign reports support auditor-only XLSX download. The workbook is
+generated from the frozen snapshot, not today's registry. It contains summary,
+missing, unexpected, quantity mismatches and confirmed observations.
+
+Validation: run `python -m unittest discover -s tests -v` and
+`python scripts/check_offline_browser.py` (Playwright Chromium installed).
+PostgreSQL requires a disposable database; never use a corporate database.
+Live AD/HTTPS lab and real model validation remain separate
+[lab task #4](https://github.com/S1arkLabs/sysadmin-toolkit/issues/4) and
+[model task #5](https://github.com/S1arkLabs/sysadmin-toolkit/issues/5).

@@ -65,15 +65,21 @@ class PostgresTests(unittest.TestCase):
         result=client.post("/api/campaigns",json={"name":"PG test","site_id":"demo","starts_on":day,"ends_on":day},headers=headers)
         self.assertEqual(result.status_code,201,result.json)
         campaign=result.json["id"]
-        result=client.post("/api/capture/queue",data={"capture_mode":"it","site_id":"demo","campaign_id":campaign,
-            "label":(io.BytesIO((ROOT/"examples/synthetic-label.png").read_bytes()),"label.png")},headers=headers)
+        def queue():
+            return client.post("/api/capture/queue",data={"capture_mode":"it","site_id":"demo","campaign_id":campaign,
+                "client_key":secrets_key,"client_operator":"local-demo",
+                "label":(io.BytesIO((ROOT/"examples/synthetic-label.png").read_bytes()),"label.png")},headers=headers)
+        secrets_key=secrets.token_hex(16)
+        result=queue()
         self.assertEqual(result.status_code,201,result.json)
-        key=result.json["id"];self.assertTrue(app.extensions["inventory_job_tick"]())
+        key=result.json["id"];self.assertEqual(queue().json["id"],key);self.assertTrue(app.extensions["inventory_job_tick"]())
         self.assertEqual(client.post(f"/api/capture/{key}/state",headers=headers,json={"usage":"used","condition":"unknown"}).status_code,200)
         self.assertEqual(client.post(f"/api/capture/{key}/resolve",headers=headers,json={"asset_id":"PG-"+secrets.token_hex(8),"name":"Test device"}).status_code,200)
         result=client.post(f"/api/campaigns/{campaign}/close",headers=headers,json={})
         self.assertEqual(result.status_code,200,result.json)
         self.assertEqual(len(result.json["report"]["unexpected"]),1)
+        self.assertEqual(queue().json["id"],key)
+        self.assertEqual(client.get(f"/api/campaigns/{campaign}/export.xlsx").status_code,200)
 
     def test_https_mode_requires_correct_host_and_proxy(self):
         from sysadmin_toolkit.auth import hash_password

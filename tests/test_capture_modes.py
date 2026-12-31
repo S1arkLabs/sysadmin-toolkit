@@ -65,6 +65,51 @@ class CaptureModesTests(unittest.TestCase):
         self.assertEqual((row["property_category"],row["usage"],row["condition"],row["quantity"]),("it","unused","working","1"))
         self.assertEqual(self.post(f"/api/capture/{key}/state",{"usage":"used","condition":"broken"}).status_code,409)
 
+    def test_ru_capture(self):
+        page=self.client.get("/capture?lang=ru").data.decode()
+        self.assertIn('lang="ru"',page)
+        self.assertIn("ИТ-оборудование",page)
+        self.assertIn("Не используется",page)
+        self.assertIn("Синхронизировать",page)
+        self.assertIn('lang="en"',self.client.get("/capture?lang=en").data.decode())
+
+    def test_validated_room_qr(self):
+        r=self.post("/api/capture/room-qr",{"code":"S1ARKROOM:v1:demo:demo-room"})
+        self.assertEqual(r.json,{"site_id":"demo","room":"Demo room"})
+        for value in ("https://example.test/room","S1ARKROOM:v1:demo:missing","S1ARKROOM:v1:other:demo-room"):
+            self.assertEqual(self.post("/api/capture/room-qr",{"code":value}).status_code,400)
+
+    @unittest.skipUnless(importlib.util.find_spec("zxingcpp"),"optional QR decoder unavailable")
+    def test_room_qr_photo(self):
+        import zxingcpp
+        from PIL import Image
+        for code,status in (("S1ARKROOM:v1:demo:demo-room",200),("https://example.test/room",400)):
+            barcode=zxingcpp.create_barcode(code,zxingcpp.BarcodeFormat.QRCode)
+            raw=zxingcpp.write_barcode_to_image(barcode,scale=5)
+            image=Image.frombytes("L",(memoryview(raw).shape[1],memoryview(raw).shape[0]),bytes(raw))
+            f=io.BytesIO();image.save(f,"PNG");f.seek(0)
+            r=self.client.post("/api/capture/room-qr",data={"photo":(f,"room.png")},headers=self.headers)
+            self.assertEqual(r.status_code,status,r.json)
+
+    def test_durable_queue_idempotency(self):
+        params={"client_key":"a"*32,"client_operator":"local-demo"}
+        first=self.queue("it",**params)
+        self.assertEqual(first.status_code,201,first.json)
+        second=self.queue("it",**params)
+        self.assertEqual(second.status_code,200,second.json)
+        self.assertEqual(first.json["id"],second.json["id"])
+        self.assertEqual(self.queue("it",room="different",**params).status_code,409)
+        self.assertEqual(self.queue("it",client_key="b"*32,client_operator="different").status_code,403)
+        self.assertEqual(self.queue("it",client_key="invalid",client_operator="local-demo").status_code,400)
+        self.assertEqual(len(self.client.get("/api/capture").json),1)
+        key=first.json["id"]
+        state={"usage":"used","condition":"working","client_operator":"local-demo"}
+        self.assertEqual(self.post(f"/api/capture/{key}/state",state).status_code,200)
+        self.app.extensions["inventory_job_tick"]()
+        self.assertEqual(self.review(key).status_code,200)
+        self.assertEqual(self.post(f"/api/capture/{key}/state",state).status_code,200)
+        self.assertEqual(self.queue("it",**params).json["status"],"confirmed")
+
     def test_bulk_requires_explicit_group_and_quantity(self):
         self.assertEqual(self.queue("bulk",quantity="20").status_code,400)
         self.assertEqual(self.queue("bulk",quantity="1",confirm_group="true").status_code,400)
@@ -91,10 +136,12 @@ class CaptureModesTests(unittest.TestCase):
     def test_campaign_baseline_and_frozen_report(self):
         day=datetime.now(timezone.utc).date().isoformat()
         self.assertEqual(self.post("/api/assets",{"asset_id":"OLD","kind":"chair","name":"Old chair","site_id":"demo","quantity":"2"}).status_code,201)
-        r=self.post("/api/campaigns",{"name":"Annual test","site_id":"demo","starts_on":day,"ends_on":day})
+        r=self.post("/api/campaigns",{"name":"=Annual test","site_id":"demo","starts_on":day,"ends_on":day})
         self.assertEqual(r.status_code,201,r.json)
         campaign=r.json["id"]
-        item=self.queue("ordinary",campaign_id=campaign).json["id"]
+        params={"client_key":"c"*32,"client_operator":"local-demo"}
+        item=self.queue("ordinary",campaign_id=campaign,**params).json["id"]
+        self.assertEqual(self.client.get(f"/api/campaigns/{campaign}/export.xlsx").status_code,409)
         self.assertEqual(self.post(f"/api/campaigns/{campaign}/close",{}).status_code,409)
         self.app.extensions["inventory_job_tick"]()
         self.assertEqual(self.review(item,asset_id="OLD",confirm_existing=True).status_code,200)
@@ -104,5 +151,15 @@ class CaptureModesTests(unittest.TestCase):
         self.assertEqual(result.json["report"]["quantity_mismatches"][0]["expected"],"2")
         before=self.client.get(f"/api/campaigns/{campaign}").json
         self.assertEqual(self.queue("ordinary",campaign_id=campaign).status_code,400)
+        self.assertEqual(self.queue("ordinary",campaign_id=campaign,**params).json["id"],item)
+        from openpyxl import load_workbook
+        export=self.client.get(f"/api/campaigns/{campaign}/export.xlsx")
+        self.assertEqual(export.status_code,200)
+        wb=load_workbook(io.BytesIO(export.data))
+        self.assertEqual(wb["Observations"]["A2"].value,"OLD")
+        self.assertEqual(wb["Quantity mismatches"]["B2"].value,"2")
+        self.assertEqual(wb["Summary"]["B2"].data_type,"s")
+        self.assertEqual(wb["Summary"]["B1"].value,"=Annual test")
+        self.assertEqual(wb["Summary"]["B1"].data_type,"s")
         self.assertEqual(self.client.put("/api/assets/OLD",json={"asset_id":"OLD","kind":"chair","name":"Edited"},headers=self.headers).status_code,200)
         self.assertEqual(self.client.get(f"/api/campaigns/{campaign}").json,before)

@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.12.0 (development) — pilot capture resilience
+
+- Durable browser-local batch outbox, operator-bound idempotent uploads, recoverable IT drafts and retry after reconnect.
+- Russian mobile capture labels and review states alongside English.
+- Configured room QR codes with strict token validation, optional local QR decoding and manual/GPS fallback.
+- Auditor-only Excel export of closed campaign snapshots; cells are literal text, not formulas.
+- Browser regression script for lost acknowledgement and reconnect; not a full offline PWA.
+
 ## 0.11.0 (development) — label recognition robustness
 
 - EXIF correction and bounded right-angle OCR fallback, with evidence mapped back to the upright image.
