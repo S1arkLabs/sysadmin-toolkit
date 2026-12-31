@@ -146,3 +146,10 @@ python -m unittest discover -s tests -p test_postgres.py -v
 
 Never use a workplace database for these tests; test records are retained
 in the disposable database. GitHub CI uses a dedicated PostgreSQL service.
+
+### Upgrade to the pilot outbox
+Back up the registry/database and evidence before upgrading. Startup adds
+`client_key` and `client_fingerprint` to observations and a partial unique
+index on operator and non-empty key, preserving legacy observations. Test the
+migration on a disposable copy before production. Existing records keep empty
+keys. Do not clear managed browser storage until outstanding captures are synced.

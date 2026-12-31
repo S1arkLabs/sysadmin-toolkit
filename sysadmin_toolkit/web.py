@@ -82,7 +82,7 @@ class Registry:
         fields = {**dict.fromkeys(DETAIL_FIELDS, ""), **STATE_DEFAULTS}
         if table == "observations":
             fields.pop("site_id")
-            fields.update(barcode_summary="", capture_mode="legacy", campaign_id="", extra_mime="", extra_sha256="", status="confirmed", resolved_by="", resolved_at="", job_started="", job_claim="", job_error="")
+            fields.update(client_key="", client_fingerprint="", barcode_summary="", capture_mode="legacy", campaign_id="", extra_mime="", extra_sha256="", status="confirmed", resolved_by="", resolved_at="", job_started="", job_claim="", job_error="")
         if table == "observations" and "extra" not in existing:
             conn.execute("ALTER TABLE observations ADD COLUMN extra BYTEA")
         for field, default in fields.items():

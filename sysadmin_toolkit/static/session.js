@@ -20,7 +20,7 @@
   const logout=document.getElementById("logout");
   if(logout)logout.addEventListener("click",async()=>{
     logout.disabled=true;
-    try{const data=await post("/api/logout",{});location.assign(data.redirect);}
+    try{if(window.inventoryBeforeLogout&&!(await window.inventoryBeforeLogout())){logout.disabled=false;return;}const data=await post("/api/logout",{});location.assign(data.redirect);}
     catch(e){logout.textContent="Retry sign out";logout.disabled=false;}
   });
 })();

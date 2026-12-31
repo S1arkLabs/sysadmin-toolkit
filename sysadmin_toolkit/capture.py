@@ -50,7 +50,7 @@ def distance_m(lat, lon, other_lat, other_lon):
 def load_sites(path):
     if path is None:
         return [{"id": "demo", "name": "Demo branch", "latitude": 0.0,
-                 "longitude": 0.0, "radius_m": 200}]
+                 "longitude": 0.0, "radius_m": 200, "rooms": {"demo-room":"Demo room"}}]
     try:
         data = json.loads(Path(path).read_text(encoding="utf-8"))
     except (OSError, ValueError) as exc:
@@ -65,7 +65,13 @@ def load_sites(path):
         name = text_value(item.get("name"), "site name")
         if not re.fullmatch(r"[a-zA-Z0-9_-]+", key) or not name or key in sites:
             raise InputError("Invalid or duplicate site ID or missing name")
-        sites[key] = {"id": key, "name": name,
+        rooms = item.get("rooms", {})
+        if not isinstance(rooms, dict) or len(rooms) > 1000:
+            raise InputError("Expected up to 1000 rooms per site")
+        for room_id, label in rooms.items():
+            if not isinstance(room_id,str) or not re.fullmatch(r"[a-zA-Z0-9_-]{1,64}",room_id) or not text_value(label,"room name"):
+                raise InputError("Invalid room ID or name")
+        sites[key] = {"id": key, "name": name, "rooms": rooms,
                       "latitude": coordinate(item.get("latitude"), -90, 90),
                       "longitude": coordinate(item.get("longitude"), -180, 180),
                       "radius_m": coordinate(item.get("radius_m"), 10, 5000)}
@@ -181,13 +187,19 @@ def register_capture(app, registry, *, sites, kinds, validate_asset, engine, has
         )""")
         registry.ensure_details(conn, "observations")
         conn.execute("CREATE INDEX IF NOT EXISTS observation_asset ON observations(lower(asset_id))")
+        conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS observation_client_key ON observations(operator,client_key) WHERE client_key<>''")
 
     register_campaigns(app,registry,site_index)
 
     @app.get("/capture")
     def capture_page():
         session.setdefault("csrf", secrets.token_hex(32))
+        from .locale import RU
+        lang = request.args.get("lang") or request.accept_languages.best_match(["en","ru"]) or "en"
+        lang = "ru" if lang == "ru" else "en"
+        translations = RU if lang == "ru" else {}
         return render_template("capture.html", csrf=session["csrf"], version=__version__,
+                               lang=lang, translations=translations, t=lambda key: translations.get(key,key),
                                sites=sites, categories=category_index, kinds=kinds, detector=engine is not None, ocr=has_ocr, identity=g.get("identity"),
                                can_capture=not g.get("identity") or allowed(g.identity, {"collector", "auditor"}),
                                can_review=not g.get("identity") or allowed(g.identity, {"auditor"}))
@@ -199,6 +211,33 @@ def register_capture(app, registry, *, sites, kinds, validate_asset, engine, has
             raise InputError("Expected a GPS fix")
         key = locate(sites, data.get("latitude"), data.get("longitude"), data.get("accuracy"))
         return jsonify(site_id=key, source="gps" if key else "manual")
+
+    @app.post("/api/capture/room-qr")
+    def room_qr():
+        if request.is_json:
+            data=request.get_json()
+            code=data.get("code","") if isinstance(data,dict) else ""
+        else:
+            photo=read_photo(request.files.get("photo"))
+            try:
+                import zxingcpp
+            except ImportError:
+                return jsonify(error="Install labels support to scan room QR photographs"),503
+            with Image.open(io.BytesIO(photo[0])) as image:
+                codes=[c.text for c in zxingcpp.read_barcodes(image.convert("RGB"),formats=zxingcpp.BarcodeFormat.QRCode)]
+            if len(codes)!=1:
+                raise InputError("Photograph exactly one room QR code")
+            code=codes[0]
+        if not isinstance(code,str):
+            raise InputError("Invalid room code")
+        match=re.fullmatch(r"S1ARKROOM:v1:([a-zA-Z0-9_-]{1,64}):([a-zA-Z0-9_-]{1,64})",code)
+        if not match:
+            raise InputError("Not an inventory room QR code")
+        site=site_index.get(match[1],{})
+        room=site.get("rooms",{}).get(match[2])
+        if not room:
+            raise InputError("Unknown branch or room")
+        return jsonify(site_id=match[1],room=room)
 
     def analyze_images(overview, label, lang=None, inventory=()):
         suffix = {v: "." + k.lower().replace("jpeg", "jpg") for k, v in FORMATS.items()}
@@ -233,9 +272,24 @@ def register_capture(app, registry, *, sites, kinds, validate_asset, engine, has
         identity = g.get("identity")
         operator = identity["id"] if identity else "local-demo"
         state = capture_state(mode,request.form,allow_incomplete=True,categories=category_index)
+        client_key = request.form.get("client_key", "")
+        if client_key and not re.fullmatch(r"[a-f0-9]{32}", client_key):
+            raise InputError("Invalid client capture key")
+        if client_key and request.form.get("client_operator") != operator:
+            return jsonify(error="Capture belongs to another operator"),403
+        fingerprint = hashlib.sha256(json.dumps(
+            [mode, site_id, room, source, campaign, state, overview[2], label[2], extra[2]],
+            sort_keys=True).encode()).hexdigest()
         key = secrets.token_hex(16)
         with registry.connect() as conn:
             registry.lock(conn)
+            if client_key:
+                existing = conn.execute("SELECT id,status,client_fingerprint FROM observations WHERE operator=? AND client_key=?",
+                                        (operator,client_key)).fetchone()
+                if existing:
+                    if existing["client_fingerprint"] != fingerprint:
+                        return jsonify(error="Capture key already used with different data"),409
+                    return jsonify(id=existing["id"],status=existing["status"],replayed=True)
             check_campaign(conn,campaign,site_id,operator)
             if conn.execute("SELECT COUNT(*) AS n FROM observations WHERE status='processing' AND operator=?", (operator,)).fetchone()["n"] >= 100:
                 return jsonify(error="Queue is full; wait for processing"), 429
@@ -244,8 +298,8 @@ def register_capture(app, registry, *, sites, kinds, validate_asset, engine, has
                 VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
                 (key,"","other","Awaiting analysis","",site_id,site["name"],room,source,datetime.now(timezone.utc).isoformat(),
                  operator,"",*overview,*label,"","","","processing"))
-            conn.execute("UPDATE observations SET capture_mode=?,property_category=?,quantity=?,usage=?,condition=?,campaign_id=?,extra=?,extra_mime=?,extra_sha256=? WHERE id=?",
-                         (mode,*state.values(),campaign,*extra,key))
+            conn.execute("UPDATE observations SET capture_mode=?,property_category=?,quantity=?,usage=?,condition=?,campaign_id=?,extra=?,extra_mime=?,extra_sha256=?,client_key=?,client_fingerprint=? WHERE id=?",
+                         (mode,*state.values(),campaign,*extra,client_key,fingerprint if client_key else "",key))
         return jsonify(id=key,status="processing"),201
 
     def process_next():
@@ -421,9 +475,16 @@ def register_capture(app, registry, *, sites, kinds, validate_asset, engine, has
                 abort(404)
             if identity and row["operator"]!=identity["id"] and not allowed(identity,{"auditor"}):
                 abort(403)
-            if row["capture_mode"]!="it" or row["status"]=="confirmed":
-                return jsonify(error="Only unconfirmed IT observations can be edited"),409
+            if data.get("client_operator", row["operator"]) != row["operator"] or (
+                    "client_operator" in data and identity and data["client_operator"] != identity["id"]):
+                abort(403)
+            if row["capture_mode"]!="it":
+                return jsonify(error="Only IT observations can be edited"),409
             state=capture_state("it",data)
+            if row["status"]=="confirmed":
+                if (row["usage"],row["condition"]) == (state["usage"],state["condition"]):
+                    return jsonify(status="saved")
+                return jsonify(error="Only unconfirmed IT observations can be edited"),409
             conn.execute("UPDATE observations SET usage=?,condition=? WHERE id=?",(state["usage"],state["condition"],key))
         return jsonify(status="saved")
 

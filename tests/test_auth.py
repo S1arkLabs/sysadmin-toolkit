@@ -62,9 +62,27 @@ class AuthTests(unittest.TestCase):
         self.assertEqual(len(alice.get("/api/campaigns").json),1)
         self.assertEqual(bob.get("/api/campaigns").json,[])
         self.assertEqual(alice.get("/api/campaigns/"+key).status_code,403)
+        self.assertEqual(alice.get("/api/campaigns/"+key+"/export.xlsx").status_code,403)
+        self.assertEqual(auditor.get("/api/campaigns/"+key+"/export.xlsx").status_code,409)
         self.assertEqual(alice.post("/api/campaigns/"+key+"/close",json={},headers={"X-CSRF-Token":self.csrf(alice,"/capture")}).status_code,403)
         self.assertEqual(bob.post("/api/capture/queue",headers={"X-CSRF-Token":self.csrf(bob,"/capture")},
             data={"capture_mode":"it","site_id":"demo","campaign_id":key,"label":(io.BytesIO((ROOT/"examples/synthetic-label.png").read_bytes()),"a.png")}).status_code,400)
+
+    def test_queue_operator_binding(self):
+        alice=self.app.test_client();bob=self.app.test_client()
+        self.login("alice",alice);self.login("bob",bob)
+        def queue(client,owner):
+            return client.post("/api/capture/queue",headers={"X-CSRF-Token":self.csrf(client,"/capture")},
+                data={"capture_mode":"it","site_id":"demo","client_key":"a"*32,"client_operator":owner,
+                      "label":(io.BytesIO((ROOT/"examples/synthetic-label.png").read_bytes()),"a.png")})
+        first=queue(alice,"local:alice")
+        self.assertEqual(first.status_code,201,first.json)
+        self.assertEqual(queue(bob,"local:alice").status_code,403)
+        self.assertEqual(bob.get("/api/capture").json,[])
+        self.assertEqual(queue(alice,"local:alice").json["id"],first.json["id"])
+        second=queue(bob,"local:bob")
+        self.assertEqual(second.status_code,201)
+        self.assertNotEqual(second.json["id"],first.json["id"])
 
     def test_password_hash(self):
         from sysadmin_toolkit.auth import hash_password, check_password

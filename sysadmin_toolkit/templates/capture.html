@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en">
+<html lang="{{ lang }}">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -7,93 +7,97 @@
   <title>Mobile capture · S1arkLabs</title>
   <link rel="stylesheet" href="{{ url_for('static', filename='inventory.css') }}">
   <link rel="stylesheet" href="{{ url_for('static', filename='capture.css') }}">
+  <script defer src="{{ url_for('static', filename='offline.js') }}"></script>
   <script defer src="{{ url_for('static', filename='capture.js') }}"></script>
   {% if identity %}<script defer src="{{ url_for('static', filename='session.js') }}"></script>{% endif %}
 </head>
-<body data-can-review="{{ 'true' if can_review else 'false' }}">
-<header class="topbar"><a class="brand" href="/"><span class="brand-mark">S1</span><span>S1arkLabs <small>Inventory AI</small></span></a>{% if identity %}<div class="actions"><span>{{ identity.display_name }}</span><button id="logout" type="button" class="secondary">Sign out</button></div>{% else %}<span class="version">Local demo · v{{ version }}</span>{% endif %}</header>
+<body data-translations="{{ translations|tojson|forceescape }}" data-operator="{{ identity.id if identity else 'local-demo' }}" data-can-review="{{ 'true' if can_review else 'false' }}">
+<header class="topbar"><a class="brand" href="/"><span class="brand-mark">S1</span><span>S1arkLabs <small>Inventory AI</small></span></a>{% if identity %}<div class="actions"><span>{{ identity.display_name }}</span><button id="logout" type="button" class="secondary">{{ t('Sign out') }}</button></div>{% else %}<span class="version">Local demo · v{{ version }}</span>{% endif %}</header>
 <main class="capture-main">
-  <div class="overview"><div><h1>{{ "Inventory capture" if can_capture else "Observation history" }}</h1><p>{{ "Photograph one item and its identification label." if can_capture else "Review equipment evidence." }}</p></div><a class="secondary" href="/">Registry</a>{% if can_review %}<a class="secondary" href="/campaigns">Campaigns</a>{% endif %}</div>
+  <nav aria-label="Language"><a href="?lang=en" lang="en">English</a> · <a href="?lang=ru" lang="ru">Русский</a></nav>
+  <div class="overview"><div><h1>{{ t("Inventory capture" if can_capture else "Observation history") }}</h1><p>{{ t("Photograph one item and its identification label." if can_capture else "Review equipment evidence.") }}</p></div><a class="secondary" href="/">{{ t('Registry') }}</a>{% if can_review %}<a class="secondary" href="/campaigns">{{ t('Campaigns') }}</a>{% endif %}</div>
   <form id="capture-form" class="panel capture-form" {% if not can_capture %}hidden{% endif %}>
-    <div class="panel-header"><div><h2>Photographs</h2><p>Choose a mode. Unclear identifiers go to review.</p></div></div>
-    <fieldset id="mode-controls" class="mode-controls"><legend>Capture mode</legend>
-      <label><input type="radio" name="capture_mode" value="it"> IT equipment</label>
-      <label><input type="radio" name="capture_mode" value="ordinary" checked> Ordinary property</label>
-      <label><input type="radio" name="capture_mode" value="bulk"> Group inventory</label>
+    <div class="panel-header"><div><h2>{{ t('Photographs') }}</h2><p>{{ t('Choose a mode. Unclear identifiers go to review.') }}</p></div></div>
+    <fieldset id="mode-controls" class="mode-controls"><legend>{{ t('Capture mode') }}</legend>
+      <label><input type="radio" name="capture_mode" value="it"> {{ t('IT equipment') }}</label>
+      <label><input type="radio" name="capture_mode" value="ordinary" checked> {{ t('Ordinary property') }}</label>
+      <label><input type="radio" name="capture_mode" value="bulk"> {{ t('Group inventory') }}</label>
     </fieldset>
     <div class="capture-photos">
       <section class="capture-photo" id="overview-area">
-        <h3>1. Equipment</h3>
+        <h3>{{ t('1. Equipment') }}</h3>
         <img id="overview-preview" alt="Equipment preview" hidden>
-        <button type="button" class="primary camera-open" data-role="overview">Open camera</button>
-        <label class="photo-file">Choose photo<input type="file" id="overview-file" accept="image/jpeg,image/png,image/webp" capture="environment"></label>
+        <button type="button" class="primary camera-open" data-role="overview">{{ t('Open camera') }}</button>
+        <label class="photo-file">{{ t('Choose photo') }}<input type="file" id="overview-file" accept="image/jpeg,image/png,image/webp" capture="environment"></label>
       </section>
       <section class="capture-photo">
-        <h3 id="label-title">2. Identification label</h3>
+        <h3 id="label-title">{{ t('2. Identification label') }}</h3>
         <img id="label-preview" alt="Label preview" hidden>
-        <button type="button" class="primary camera-open" data-role="label">Open camera</button>
-        <label class="photo-file">Choose photo<input type="file" id="label-file" accept="image/jpeg,image/png,image/webp" capture="environment"></label>
+        <button type="button" class="primary camera-open" data-role="label">{{ t('Open camera') }}</button>
+        <label class="photo-file">{{ t('Choose photo') }}<input type="file" id="label-file" accept="image/jpeg,image/png,image/webp" capture="environment"></label>
       </section>
       <section class="capture-photo" id="extra-area">
-        <h3>3. Additional photo (optional)</h3>
+        <h3>{{ t('3. Additional photo (optional)') }}</h3>
         <img id="extra-preview" alt="Additional photo preview" hidden>
-        <button type="button" class="secondary camera-open" data-role="extra">Open camera</button>
-        <label class="photo-file">Choose photo<input type="file" id="extra-file" accept="image/jpeg,image/png,image/webp" capture="environment"></label>
+        <button type="button" class="secondary camera-open" data-role="extra">{{ t('Open camera') }}</button>
+        <label class="photo-file">{{ t('Choose photo') }}<input type="file" id="extra-file" accept="image/jpeg,image/png,image/webp" capture="environment"></label>
       </section>
     </div>
     <div class="capture-content">
-      <label id="no-label-wrap" class="check"><input id="no-label" type="checkbox"> No label or inventory sticker</label>
-      <label id="category-wrap">Property category<select name="property_category">{% for key,label in categories.items() %}<option value="{{ key }}">{{ label }}</option>{% endfor %}</select></label>
-      <fieldset id="it-fields" hidden><legend>IT equipment status</legend>
-        <p>Usage</p><label><input type="radio" name="usage" value="used"> In use</label>
-        <label><input type="radio" name="usage" value="unused"> Not in use</label>
-        <p>Condition</p><label><input type="radio" name="condition" value="working"> Working</label>
-        <label><input type="radio" name="condition" value="broken"> Not working</label>
-        <label><input type="radio" name="condition" value="unknown" checked> Uncertain</label>
+      <label id="no-label-wrap" class="check"><input id="no-label" type="checkbox"> {{ t('No label or inventory sticker') }}</label>
+      <label id="category-wrap">{{ t('Property category') }}<select name="property_category">{% for key,label in categories.items() %}<option value="{{ key }}">{{ t(label) }}</option>{% endfor %}</select></label>
+      <fieldset id="it-fields" hidden><legend>{{ t('IT equipment status') }}</legend>
+        <p>{{ t('Usage') }}</p><label><input type="radio" name="usage" value="used"> {{ t('In use') }}</label>
+        <label><input type="radio" name="usage" value="unused"> {{ t('Not in use') }}</label>
+        <p>{{ t('Condition') }}</p><label><input type="radio" name="condition" value="working"> {{ t('Working') }}</label>
+        <label><input type="radio" name="condition" value="broken"> {{ t('Not working') }}</label>
+        <label><input type="radio" name="condition" value="unknown" checked> {{ t('Uncertain') }}</label>
       </fieldset>
-      <fieldset id="bulk-fields" hidden><legend>Group inventory</legend>
-        <label>Quantity<input name="quantity" type="number" min="2" max="999999" value="2"></label>
-        <label class="check"><input id="confirm-group" type="checkbox"> I confirm all items share one inventory number.</label>
+      <fieldset id="bulk-fields" hidden><legend>{{ t('Group inventory') }}</legend>
+        <label>{{ t('Quantity') }}<input name="quantity" type="number" min="2" max="999999" value="2"></label>
+        <label class="check"><input id="confirm-group" type="checkbox"> {{ t('I confirm all items share one inventory number.') }}</label>
       </fieldset>
-      <label class="check"><input type="checkbox" id="batch-mode" checked> Continue capturing while processing</label>
-      <button type="button" id="analyze" class="secondary" {% if not detector and not ocr %}disabled{% endif %}>Reanalyze photos</button>
+      <label class="check"><input type="checkbox" id="batch-mode" checked> {{ t('Continue capturing while processing') }}</label>
+      <button type="button" id="analyze" class="secondary" {% if not detector and not ocr %}disabled{% endif %}>{{ t('Reanalyze photos') }}</button>
       <p class="hint">{% if not detector and not ocr %}Vision engines unavailable. Enter details manually.{% else %}IT analysis starts with the label; ordinary and group capture allow an extra photo before saving.{% endif %}</p>
       <div id="analysis" class="status" role="status"></div>
       <pre id="recognized" hidden></pre>
-      <div id="manual-details"><h2>Equipment details</h2>
+      <div id="manual-details"><h2>{{ t('Equipment details') }}</h2>
       <div class="form-grid">
-        <label>Asset ID<input name="asset_id" maxlength="64" placeholder="ASSET-001"></label>
-        <label>Category<select name="kind" required><option value="other">Other</option>{% for kind in kinds if kind != 'other' %}<option value="{{ kind }}">{{ kind.replace('_',' ').replace('-',' ') }}</option>{% endfor %}</select></label>
-        <label class="full">Name<input name="name" maxlength="250"></label>
-        <label class="full">Serial number (optional)<input name="serial_number" maxlength="250"></label>
-        <label>Manufacturer (optional)<input name="manufacturer" maxlength="250"></label>
-        <label>Model (optional)<input name="model" maxlength="250"></label>
-        <label class="full">MAC addresses (semicolon separated)<input name="mac_addresses" maxlength="250"></label><label class="full">Description (optional)<textarea name="description" rows="3" maxlength="2000" placeholder="Manufacturing date, specifications, observations"></textarea></label>
+        <label>{{ t('Asset ID') }}<input name="asset_id" maxlength="64" placeholder="ASSET-001"></label>
+        <label>{{ t('Category') }}<select name="kind" required><option value="other">{{ t('Other') }}</option>{% for kind in kinds if kind != 'other' %}<option value="{{ kind }}">{{ kind.replace('_',' ').replace('-',' ') }}</option>{% endfor %}</select></label>
+        <label class="full">{{ t('Name') }}<input name="name" maxlength="250"></label>
+        <label class="full">{{ t('Serial number (optional)') }}<input name="serial_number" maxlength="250"></label>
+        <label>{{ t('Manufacturer (optional)') }}<input name="manufacturer" maxlength="250"></label>
+        <label>{{ t('Model (optional)') }}<input name="model" maxlength="250"></label>
+        <label class="full">{{ t('MAC addresses (semicolon separated)') }}<input name="mac_addresses" maxlength="250"></label><label class="full">{{ t('Description (optional)') }}<textarea name="description" rows="3" maxlength="2000" placeholder="Manufacturing date, specifications, observations"></textarea></label>
       </div>
-      </div><h2>Location</h2>
+      </div><h2>{{ t('Location') }}</h2>
       <div class="form-grid">
-        <label class="full">Branch<select id="site" name="site_id" required><option value="">Select a branch</option>{% for site in sites %}<option value="{{ site.id }}">{{ site.name }}</option>{% endfor %}</select></label>
-        <button type="button" id="gps" class="secondary">Use my location</button>
-        <span id="gps-status" role="status" class="hint">GPS is optional if you select a branch.</span>
-        <label class="full">Work mode<select id="campaign" name="campaign_id"><option value="">Current inventory</option></select></label>
-        <label class="full">Room (optional)<input name="room" maxlength="250" placeholder="Room or QR link"></label>
+        <label class="full">{{ t('Branch') }}<select id="site" name="site_id" required><option value="">{{ t('Select a branch') }}</option>{% for site in sites %}<option value="{{ site.id }}">{{ site.name }}</option>{% endfor %}</select></label>
+        <button type="button" id="gps" class="secondary">{{ t('Use my location') }}</button>
+        <span id="gps-status" role="status" class="hint">{{ t('GPS is optional if you select a branch.') }}</span>
+        <label class="full">{{ t('Work mode') }}<select id="campaign" name="campaign_id"><option value="">{{ t('Current inventory') }}</option></select></label>
+        <label class="full">{{ t('Room (optional)') }}<input name="room" maxlength="250" placeholder="Room"></label>
+        <label class="photo-file full">{{ t('Scan room QR (optional)') }}<input type="file" id="room-qr" accept="image/jpeg,image/png,image/webp" capture="environment"></label>
       </div>
-      <label id="existing-wrap" class="check" hidden><input id="confirm-existing" type="checkbox"> Confirm a new observation of this existing asset</label>
+      <label id="existing-wrap" class="check" hidden><input id="confirm-existing" type="checkbox"> {{ t('Confirm a new observation of this existing asset') }}</label>
+      <div id="outbox-status" role="status" class="status"></div><button type="button" id="sync-outbox" class="secondary">{{ t('Sync saved captures') }}</button>
       <div id="save-status" role="status" class="status"></div>
-      <button type="submit" class="primary" id="save">Save inventory observation</button>
+      <button type="submit" class="primary" id="save">{{ t('Save inventory observation') }}</button>
     </div>
   </form>
   <section class="panel">
-    <div class="panel-header"><div><h2>Observation history</h2><p>Original photographs and server-recorded timestamps.</p></div></div>
+    <div class="panel-header"><div><h2>{{ t('Observation history') }}</h2><p>{{ t('Original photographs and server-recorded timestamps.') }}</p></div></div>
     <div id="history" class="capture-content" role="region" aria-label="Observation history"></div>
   </section>
   {% if not identity %}<p class="hint">Unauthenticated local demonstration. Operator: local-demo. Not for company network deployment.</p>{% endif %}
 </main>
-<dialog id="quick-review"><div class="dialog-heading"><div><h2>Review equipment</h2><p>Confirm all fields or continue capturing.</p></div><button type="button" class="close-button" id="quick-close" aria-label="Continue capturing">×</button></div><div id="quick-content"></div></dialog>
+<dialog id="quick-review"><div class="dialog-heading"><div><h2>{{ t('Review equipment') }}</h2><p>{{ t('Confirm all fields or continue capturing.') }}</p></div><button type="button" class="close-button" id="quick-close" aria-label="Continue capturing">×</button></div><div id="quick-content"></div></dialog>
 <dialog id="camera-dialog">
-  <div class="dialog-heading"><h2>Take photo</h2><button class="close-button" id="camera-close" type="button" aria-label="Close camera">×</button></div>
+  <div class="dialog-heading"><h2>{{ t('Take photo') }}</h2><button class="close-button" id="camera-close" type="button" aria-label="Close camera">×</button></div>
   <video id="camera-video" playsinline autoplay muted></video>
-  <div class="dialog-actions"><button type="button" class="primary" id="camera-shot" disabled>Take photo</button></div>
+  <div class="dialog-actions"><button type="button" class="primary" id="camera-shot" disabled>{{ t('Take photo') }}</button></div>
 </dialog>
 </body>
 </html>
