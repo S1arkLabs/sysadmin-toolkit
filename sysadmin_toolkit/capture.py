@@ -191,6 +191,13 @@ def register_capture(app, registry, *, sites, kinds, validate_asset, engine, has
 
     register_campaigns(app,registry,site_index)
 
+    @app.get("/capture/offline-worker.js")
+    def offline_worker():
+        # This script contains no authenticated pages, site names, or evidence.
+        response = send_file(Path(app.static_folder)/"capture-worker.js",mimetype="text/javascript",max_age=0)
+        response.headers["Service-Worker-Allowed"] = "/capture"
+        return response
+
     @app.get("/capture")
     def capture_page():
         session.setdefault("csrf", secrets.token_hex(32))
@@ -288,9 +295,12 @@ def register_capture(app, registry, *, sites, kinds, validate_asset, engine, has
                                         (operator,client_key)).fetchone()
                 if existing:
                     if existing["client_fingerprint"] != fingerprint:
-                        return jsonify(error="Capture key already used with different data"),409
+                        return jsonify(error="Capture key already used with different data",code="capture_key_conflict"),409
                     return jsonify(id=existing["id"],status=existing["status"],replayed=True)
-            check_campaign(conn,campaign,site_id,operator)
+            try:
+                check_campaign(conn,campaign,site_id,operator)
+            except InputError as exc:
+                return jsonify(error=str(exc),code="campaign_unavailable"),400
             if conn.execute("SELECT COUNT(*) AS n FROM observations WHERE status='processing' AND operator=?", (operator,)).fetchone()["n"] >= 100:
                 return jsonify(error="Queue is full; wait for processing"), 429
             conn.execute("""INSERT INTO observations (id,asset_id,kind,name,serial_number,site_id,site_name,room,source,recorded_at,operator,ocr_text,
@@ -301,6 +311,18 @@ def register_capture(app, registry, *, sites, kinds, validate_asset, engine, has
             conn.execute("UPDATE observations SET capture_mode=?,property_category=?,quantity=?,usage=?,condition=?,campaign_id=?,extra=?,extra_mime=?,extra_sha256=?,client_key=?,client_fingerprint=? WHERE id=?",
                          (mode,*state.values(),campaign,*extra,client_key,fingerprint if client_key else "",key))
         return jsonify(id=key,status="processing"),201
+
+    @app.get("/api/capture/outbox/<client_key>")
+    def outbox_receipt(client_key):
+        if not re.fullmatch(r"[a-f0-9]{32}",client_key):
+            abort(404)
+        identity=g.get("identity")
+        operator=identity["id"] if identity else "local-demo"
+        with registry.connect() as conn:
+            row=conn.execute("SELECT id,status,campaign_id FROM observations WHERE operator=? AND client_key=?",
+                             (operator,client_key)).fetchone()
+        return jsonify(received=bool(row),id=row["id"] if row else None,
+                       status=row["status"] if row else None)
 
     def process_next():
         now = datetime.now(timezone.utc)

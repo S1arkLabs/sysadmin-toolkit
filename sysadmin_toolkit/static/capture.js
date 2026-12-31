@@ -3,14 +3,79 @@ const translations=JSON.parse(document.body.dataset.translations||"{}"),tr=key=>
 const $=id=>document.getElementById(id);
 const form=$("capture-form"), token=document.querySelector('meta[name="csrf-token"]').content;
 const photos={}, previews={}; let fix=null, rawOCR="", stream=null, role=null, busy=false, generation=0, cameraVersion=0;
-let activeIT=null, campaignList=[], flushing=false;
+let activeIT=null, campaignList=[], flushing=false, sessionStale=false, initializing=true;
+window.inventorySessionChanged=()=>{
+  if(sessionStale)return;
+  sessionStale=true;closeCamera();document.querySelector("main").hidden=true;
+  $("quick-review").close();location.replace("/capture");
+};
+if("serviceWorker" in navigator)navigator.serviceWorker.register("/capture/offline-worker.js",{scope:"/capture"}).catch(()=>{});
+
 const owner=document.body.dataset.operator, outbox=window.InventoryOutbox;
+function replaceCampaign(record,value){
+  record.fields=record.fields.map(([key,field])=>[key,key==="campaign_id"?value:field]);
+}
 async function outboxStatus(){
-  const records=await outbox.list(owner);
+  const records=await outbox.list(owner), area=$("outbox-items");
   message("outbox-status",records.length?records.length+tr(" locally saved capture(s) awaiting sync."):tr("All captures synchronized."));
+  area.replaceChildren();
+  for(const record of records){
+    if(!record.blocked||record.mode==="it"&&!record.state)continue;
+    const item=document.createElement("article");item.className="observation";
+    const title=document.createElement("strong"), fields=Object.fromEntries(record.fields);
+    title.textContent=tr("Sync blocked")+" · "+new Date(record.created).toLocaleString()+" · "+fields.site_id;
+    const reason=document.createElement("p");reason.textContent=record.blocked.message;
+    item.append(title,reason);
+    if(record.blocked.code==="campaign_unavailable"&&fields.campaign_id){
+      const move=document.createElement("button");move.type="button";move.textContent=tr("Move to current inventory");
+      move.addEventListener("click",()=>repairRecord(record.key,"move"));item.append(move);
+    }
+    const retry=document.createElement("button");retry.type="button";retry.textContent=tr("Retry this capture");
+    retry.addEventListener("click",()=>repairRecord(record.key,"retry"));item.append(retry);
+    const remove=document.createElement("button");remove.type="button";remove.textContent=tr("Remove local copy");
+    remove.addEventListener("click",()=>repairRecord(record.key,"remove"));item.append(remove);
+    area.append(item);
+  }
   return records;
 }
+async function repairRecord(key,action){
+  if(busy||flushing||sessionStale)return;
+  busy=true;
+  try{
+    const record=(await outbox.list(owner)).find(r=>r.key===key);
+    if(!record||!record.blocked||record.mode==="it"&&!record.state)return;
+    if(action==="remove"){
+      const receipt=await api("/api/capture/outbox/"+key);
+      if(!confirm(tr(receipt.received?"The server has a record. Removing this local copy does not delete the server record. Continue?":"The server has no record. Removing the local copy permanently loses the unsent photos. Continue?")))return;
+      await outbox.remove(key);await outboxStatus();return;
+    }
+    if(action==="move"){
+      if(record.blocked.code!=="campaign_unavailable"||!confirm(tr("Move this capture out of its original campaign into current inventory?")))return;
+      const fields=Object.fromEntries(record.fields);
+      if(!fields.campaign_id)return;
+      record.previousCampaign=fields.campaign_id;
+      replaceCampaign(record,"");
+    }
+    delete record.blocked;await outbox.save(record);
+  }catch(e){message("outbox-status",e.message,true);}
+  finally{busy=false;}
+  await flushOutbox();
+}
+async function rememberFailure(record,error){
+  if(error.code==="capture_key_conflict"&&record.previousCampaign){
+    // A lost acknowledgement for the original payload may have arrived after
+    // the local edit. Revert to the exact original payload; never allocate a new key.
+    replaceCampaign(record,record.previousCampaign);delete record.previousCampaign;
+    delete record.blocked;await outbox.save(record);return;
+  }
+  if(error.code==="operator_changed")return;
+  if([400,409,413,422].includes(error.status)){
+    record.blocked={code:error.code||"invalid_capture",message:error.message};
+    await outbox.save(record);
+  }
+}
 async function uploadRecord(record){
+  if(sessionStale)throw new Error("Session changed");
   if(!navigator.onLine)throw new Error("Offline");
   const payload=new FormData();
   for(const [key,value] of record.fields)payload.append(key,value);
@@ -24,23 +89,24 @@ async function uploadRecord(record){
   return result;
 }
 async function flushOutbox(){
-  if(form.hidden||busy||flushing)return;
+  if(form.hidden||busy||flushing||sessionStale||initializing)return;
   flushing=true;
   try{
     let lastError=null;
     for(const record of await outbox.list(owner)){
-      if(record.mode==="it"&&!record.state)continue;
-      try{await uploadRecord(record);}catch(e){lastError=e;if(!e.status||e.status===401||e.status===403||e.status>=500||e.status===429)break;}
+      if(record.blocked||record.mode==="it"&&!record.state)continue;
+      try{await uploadRecord(record);}catch(e){lastError=e;await rememberFailure(record,e);if(!e.status||e.status===401||e.status===403||e.status>=500||e.status===429||sessionStale)break;}
     }
     await outboxStatus();if(lastError)message("outbox-status",tr("Saved locally; sync pending: ")+lastError.message,true);else await history();
   }catch(e){message("outbox-status",tr("Local storage unavailable: ")+e.message,true);}
   finally{flushing=false;}
 }
 window.inventoryBeforeLogout=async()=>{
-  if(busy||flushing)return false;
+  if(busy||flushing||initializing)return false;
+  if(!activeIT&&(photos.label||photos.overview||photos.extra)&&!confirm(tr("Unsubmitted photos will be lost. Sign out?")))return false;
   const records=await outbox.list(owner);
   if(!records.length)return true;
-  return confirm("Unsynchronized captures remain on this managed tablet for this account. Sign out without syncing?");
+  return confirm(tr("Unsynchronized captures remain on this managed tablet for this account. Sign out without syncing?"));
 };
 $("sync-outbox").addEventListener("click",flushOutbox);
 window.addEventListener("online",flushOutbox);
@@ -51,9 +117,10 @@ const ready=()=>mode()==="it"?!!photos.label:!!photos.overview&&(!!photos.label|
 const quickJobs=new Map();let historySignature="", polling=false, activeJobs=false, lastPoll=0;
 function message(id,text,error=false){$(id).textContent=text;$(id).classList.toggle("error",error);}
 async function api(url,options={}){
-  const res=await fetch(url,{signal:AbortSignal.timeout(15000),...options,headers:{...(options.headers||{}),"X-CSRF-Token":token}});
+  const res=await fetch(url,{signal:AbortSignal.timeout(15000),...options,headers:{...(options.headers||{}),"X-CSRF-Token":token,"X-Inventory-Operator":encodeURIComponent(owner)}});
   const body=await res.json().catch(()=>({error:"Unexpected response"}));
-  if(!res.ok){const e=new Error(body.error||"Request failed");e.status=res.status;throw e;}return body;
+  if(body.code==="operator_changed"||(res.status===401&&owner!=="local-demo"))window.inventorySessionChanged();
+  if(!res.ok){const e=new Error(body.error||"Request failed");e.status=res.status;e.code=body.code;throw e;}return body;
 }
 function setPhoto(key,file){
   if(!file)return;
@@ -126,7 +193,7 @@ function clearPair(){
   form.reset();$("batch-mode").checked=batch;form.elements.capture_mode.value=selectedMode;form.elements.property_category.value=category;$("site").value=site;$("campaign").value=campaign;form.elements.room.value=room;syncMode();fix=null;rawOCR="";$("recognized").hidden=true;message("analysis","");
 }
 async function maybeQueue(explicit=false){
-  if(form.hidden||!$("batch-mode").checked||busy||activeIT||!ready()||(!explicit&&mode()!=="it"))return;
+  if(form.hidden||sessionStale||initializing||!$("batch-mode").checked||busy||activeIT||!ready()||(!explicit&&mode()!=="it"))return;
   if(!$("site").value){message("save-status",tr("Select a branch; room is optional."));return;}
   busy=true;$("save").disabled=true;$("analyze").disabled=true;
   lockIT(true);
@@ -139,7 +206,7 @@ async function maybeQueue(explicit=false){
     await outbox.save(record);
     if(mode()==="it")activeIT={record,started};
     let result=null;
-    try{result=await uploadRecord(record);}catch(e){message("outbox-status",tr("Saved locally; sync pending: ")+e.message,true);}
+    try{result=await uploadRecord(record);}catch(e){await rememberFailure(record,e);await outboxStatus();message("outbox-status",tr("Saved locally; sync pending: ")+e.message,true);}
     if(activeIT){activeIT.id=result?.id;lockIT(true);message("save-status",tr("Label saved locally. Choose usage and condition, then Next item."));}
     else{if(result)quickJobs.set(result.id,started);clearPair();message("save-status",result?tr("Photos saved. You can capture the next item."):tr("Photos saved on this device. Continue capturing."));}
     if(result){await outboxStatus();await history();}
@@ -223,8 +290,8 @@ async function history(){
   }catch(e){if(navigator.onLine)message("outbox-status","History unavailable: "+e.message,true);}finally{polling=false;}
 }
 form.addEventListener("submit",async e=>{
-  e.preventDefault();if(busy)return;
-  if(activeIT){if(!currentState().usage){message("save-status",tr("Choose whether equipment is in use."),true);return;}busy=true;try{const job=activeIT;job.record.state=currentState();await outbox.save(job.record);activeIT=null;lockIT(false);clearPair();try{const result=await uploadRecord(job.record);quickJobs.set(result.id,performance.now());historySignature="";message("save-status",tr("Status saved. You can capture the next item."));await outboxStatus();await history();}catch(e){message("save-status",tr("Status saved locally. Continue capturing."));message("outbox-status",tr("Sync pending: ")+e.message,true);}}catch(e){message("save-status",e.message,true);}finally{busy=false;}return;}
+  e.preventDefault();if(busy||sessionStale||initializing)return;
+  if(activeIT){if(!currentState().usage){message("save-status",tr("Choose whether equipment is in use."),true);return;}busy=true;try{const job=activeIT;job.record.state=currentState();delete job.record.blocked;await outbox.save(job.record);activeIT=null;lockIT(false);clearPair();try{const result=await uploadRecord(job.record);quickJobs.set(result.id,performance.now());historySignature="";message("save-status",tr("Status saved. You can capture the next item."));await outboxStatus();await history();}catch(e){await rememberFailure(job.record,e);await outboxStatus();message("save-status",tr("Status saved locally. Continue capturing."));message("outbox-status",tr("Sync pending: ")+e.message,true);}}catch(e){message("save-status",e.message,true);}finally{busy=false;}return;}
   if($("batch-mode").checked){await maybeQueue(true);return;}busy=true;$("save").disabled=true;
   try{
     const data=photoData();for(const [k,v] of new FormData(form))if(!data.has(k))data.append(k,v);
@@ -236,7 +303,8 @@ form.addEventListener("submit",async e=>{
   }catch(err){if(err.status===409)$("existing-wrap").hidden=false;message("save-status",err.message,true);}finally{busy=false;$("save").disabled=false;}
 });
 async function initializeOutbox(){
-  if(form.hidden)return;
+  if(form.hidden){initializing=false;return;}
+  lockIT(true);$("save").disabled=true;
   try{
     const records=await outboxStatus(), draft=records.find(r=>r.mode==="it"&&!r.state);
     if(draft){
@@ -248,9 +316,10 @@ async function initializeOutbox(){
       lockIT(true);message("save-status",tr("Recovered locally saved IT capture. Choose usage and condition."));
     }
   }catch(e){message("outbox-status",tr("Local storage unavailable: ")+e.message,true);}
-  finally{await flushOutbox();}
+  finally{initializing=false;$("save").disabled=false;lockIT(!!activeIT);await flushOutbox();}
 }
 syncMode();loadCampaigns();history();initializeOutbox();
+window.addEventListener("pageshow",event=>{if(event.persisted&&owner!=="local-demo")api("/api/me").catch(()=>{});});
 setInterval(flushOutbox,15000);
 
 setInterval(()=>{if(activeJobs||quickJobs.size||Date.now()-lastPoll>10000)history();},750);

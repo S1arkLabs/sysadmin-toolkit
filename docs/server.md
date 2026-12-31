@@ -153,3 +153,13 @@ Back up the registry/database and evidence before upgrading. Startup adds
 index on operator and non-empty key, preserving legacy observations. Test the
 migration on a disposable copy before production. Existing records keep empty
 keys. Do not clear managed browser storage until outstanding captures are synced.
+
+
+### Shared tablet and offline navigation (0.13)
+The public service-worker script is scoped to the capture path and only supplies
+a generic offline navigation response when the network fails. It never caches
+an authenticated page, access token, directory or photo. Keep authentication
+and operator/session isolation on the server. API calls from the capture page
+carry an expected operator hint; if it differs from the server session, requests
+are rejected rather than reading or writing under the new account. This is
+defense in depth, not a substitute for authorization.

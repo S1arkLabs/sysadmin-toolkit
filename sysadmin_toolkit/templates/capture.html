@@ -82,7 +82,7 @@
         <label class="photo-file full">{{ t('Scan room QR (optional)') }}<input type="file" id="room-qr" accept="image/jpeg,image/png,image/webp" capture="environment"></label>
       </div>
       <label id="existing-wrap" class="check" hidden><input id="confirm-existing" type="checkbox"> {{ t('Confirm a new observation of this existing asset') }}</label>
-      <div id="outbox-status" role="status" class="status"></div><button type="button" id="sync-outbox" class="secondary">{{ t('Sync saved captures') }}</button>
+      <div id="outbox-status" role="status" class="status"></div><div id="outbox-items" aria-live="polite"></div><button type="button" id="sync-outbox" class="secondary">{{ t('Sync saved captures') }}</button>
       <div id="save-status" role="status" class="status"></div>
       <button type="submit" class="primary" id="save">{{ t('Save inventory observation') }}</button>
     </div>
