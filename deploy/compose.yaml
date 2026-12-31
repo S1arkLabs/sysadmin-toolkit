@@ -1,0 +1,74 @@
+services:
+  db:
+    image: postgres:16
+    environment:
+      POSTGRES_DB: inventory
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD_FILE: /run/secrets/postgres_admin_password
+    secrets:
+      - postgres_admin_password
+      - inventory_db_password
+    volumes:
+      - db_data:/var/lib/postgresql/data
+      - ./init-db.sh:/docker-entrypoint-initdb.d/init-db.sh:ro
+    networks: [database]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d inventory"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    restart: unless-stopped
+  app:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+    environment:
+      INVENTORY_HOST: ${INVENTORY_HOST:?Set INVENTORY_HOST}
+      INVENTORY_AUTH_CONFIG: /config/auth.json
+      INVENTORY_SITES_CONFIG: /config/sites.json
+      INVENTORY_SESSION_SECRET_FILE: /run/secrets/session_secret
+      INVENTORY_DB_PASSWORD_FILE: /run/secrets/inventory_db_password
+      INVENTORY_MODEL: ${INVENTORY_MODEL:-}
+    volumes:
+      - ../private/config:/config:ro
+      - ../private/models:/models:ro
+    secrets:
+      - session_secret
+      - inventory_db_password
+    networks: [database, proxy]
+    depends_on:
+      db:
+        condition: service_healthy
+    read_only: true
+    tmpfs: ["/tmp"]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    restart: unless-stopped
+  proxy:
+    image: caddy:2
+    environment:
+      INVENTORY_HOST: ${INVENTORY_HOST:?Set INVENTORY_HOST}
+    ports:
+      - "${INVENTORY_BIND:-127.0.0.1}:443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    networks: [proxy]
+    depends_on: [app]
+    restart: unless-stopped
+networks:
+  database:
+    internal: true
+  proxy: {}
+volumes:
+  db_data:
+  caddy_data:
+  caddy_config:
+secrets:
+  postgres_admin_password:
+    file: ../private/secrets/postgres-admin.txt
+  inventory_db_password:
+    file: ../private/secrets/inventory-db.txt
+  session_secret:
+    file: ../private/secrets/session.txt

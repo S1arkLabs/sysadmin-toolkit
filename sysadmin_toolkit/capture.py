@@ -8,11 +8,12 @@ import secrets
 from datetime import datetime, timezone
 from pathlib import Path
 
-from flask import abort, jsonify, render_template, request, send_file, session
+from flask import abort, g, jsonify, render_template, request, send_file, session
 from PIL import Image, UnidentifiedImageError
 
 from .core import InputError
 from . import __version__
+from .auth import allowed
 
 PHOTO_LIMIT = 20 * 1024 * 1024
 FORMATS = {"JPEG": "image/jpeg", "PNG": "image/png", "WEBP": "image/webp"}
@@ -106,21 +107,23 @@ def register_capture(app, registry, *, sites, kinds, validate_asset, engine, has
     from tempfile import TemporaryDirectory
     site_index = {site["id"]: site for site in sites}
     with registry.connect() as conn:
+        registry.lock(conn)
         conn.execute("""CREATE TABLE IF NOT EXISTS observations (
             id TEXT PRIMARY KEY, asset_id TEXT NOT NULL, kind TEXT NOT NULL,
             name TEXT NOT NULL, serial_number TEXT NOT NULL, site_id TEXT NOT NULL,
             site_name TEXT NOT NULL, room TEXT NOT NULL, source TEXT NOT NULL,
             recorded_at TEXT NOT NULL, operator TEXT NOT NULL, ocr_text TEXT NOT NULL,
-            overview BLOB NOT NULL, overview_mime TEXT NOT NULL, overview_sha256 TEXT NOT NULL,
-            label BLOB NOT NULL, label_mime TEXT NOT NULL, label_sha256 TEXT NOT NULL
+            overview BYTEA NOT NULL, overview_mime TEXT NOT NULL, overview_sha256 TEXT NOT NULL,
+            label BYTEA NOT NULL, label_mime TEXT NOT NULL, label_sha256 TEXT NOT NULL
         )""")
-        conn.execute("CREATE INDEX IF NOT EXISTS observation_asset ON observations(asset_id COLLATE NOCASE)")
+        conn.execute("CREATE INDEX IF NOT EXISTS observation_asset ON observations(lower(asset_id))")
 
     @app.get("/capture")
     def capture_page():
         session.setdefault("csrf", secrets.token_hex(32))
         return render_template("capture.html", csrf=session["csrf"], version=__version__,
-                               sites=sites, kinds=kinds, detector=engine is not None, ocr=has_ocr)
+                               sites=sites, kinds=kinds, detector=engine is not None, ocr=has_ocr, identity=g.get("identity"),
+                               can_capture=not g.get("identity") or allowed(g.identity, {"collector", "auditor"}))
 
     @app.post("/api/capture/locate")
     def locate_site():
@@ -146,7 +149,9 @@ def register_capture(app, registry, *, sites, kinds, validate_asset, engine, has
                     result["detection"] = engine.detect(path, min_confidence=0.5)
                     result["detection"].pop("image", None)
                 elif name == "label" and has_ocr:
-                    result["ocr"] = match_photo(recognize(path, lang=request.form.get("lang", "eng")), registry.list())
+                    identity = g.get("identity")
+                    inventory = registry.list() if not identity or allowed(identity, {"viewer", "auditor"}) else []
+                    result["ocr"] = match_photo(recognize(path, lang=request.form.get("lang", "eng")), inventory)
         return jsonify(result)
 
     @app.post("/api/capture")
@@ -176,15 +181,16 @@ def register_capture(app, registry, *, sites, kinds, validate_asset, engine, has
                                     address="", serial_number=request.form.get("serial_number", "")))
         key = secrets.token_hex(16)
         recorded_at = datetime.now(timezone.utc).isoformat()
-        operator = "local-demo"  # Not an authenticated employee; never trust submitted identity.
+        identity = g.get("identity")
+        operator = identity["id"] if identity else "local-demo"  # Never trust submitted identity.
         with registry.connect() as conn:
-            conn.execute("BEGIN IMMEDIATE")
-            existing = conn.execute("SELECT * FROM assets WHERE asset_id=?", (asset["asset_id"],)).fetchone()
+            registry.lock(conn)
+            existing = conn.execute("SELECT * FROM assets WHERE lower(asset_id)=lower(?)", (asset["asset_id"],)).fetchone()
             if existing:
                 if request.form.get("confirm_existing") != "true":
                     return jsonify(error="Asset already exists; explicitly confirm a new observation"), 409
                 asset["asset_id"] = existing["asset_id"]
-                conn.execute("UPDATE assets SET kind=?, name=?, location=?, serial_number=? WHERE asset_id=?",
+                conn.execute("UPDATE assets SET kind=?, name=?, location=?, serial_number=? WHERE lower(asset_id)=lower(?)",
                              (asset["kind"], asset["name"], asset["location"], asset["serial_number"], asset["asset_id"]))
             else:
                 registry._insert(conn, asset)
@@ -196,18 +202,26 @@ def register_capture(app, registry, *, sites, kinds, validate_asset, engine, has
 
     @app.get("/api/capture")
     def list_captures():
+        identity = g.get("identity")
+        limited = identity and not allowed(identity, {"viewer", "auditor"})
         with registry.connect() as conn:
-            rows = conn.execute("""SELECT id,asset_id,kind,name,serial_number,site_id,site_name,room,
-                    source,recorded_at,operator,ocr_text,overview_sha256,label_sha256
-                    FROM observations ORDER BY recorded_at DESC, id DESC""")
+            query = """SELECT id,asset_id,kind,name,serial_number,site_id,site_name,room,
+                    source,recorded_at,operator,ocr_text,overview_sha256,label_sha256 FROM observations"""
+            args = (identity["id"],) if limited else ()
+            rows = conn.execute(query + (" WHERE operator=?" if limited else "") +
+                                " ORDER BY recorded_at DESC, id DESC", args)
             return jsonify([dict(row) for row in rows])
 
     @app.get("/api/capture/<key>/<role>")
     def evidence(key, role):
         if role not in ("overview", "label") or not re.fullmatch(r"[a-f0-9]{32}", key):
             abort(404)
+        identity = g.get("identity")
+        limited = identity and not allowed(identity, {"viewer", "auditor"})
         with registry.connect() as conn:
-            row = conn.execute(f"SELECT {role}, {role}_mime FROM observations WHERE id=?", (key,)).fetchone()
+            args = (key, identity["id"]) if limited else (key,)
+            row = conn.execute(f"SELECT {role}, {role}_mime FROM observations WHERE id=?" +
+                               (" AND operator=?" if limited else ""), args).fetchone()
         if row is None:
             abort(404)
-        return send_file(io.BytesIO(row[0]), mimetype=row[1], download_name=role)
+        return send_file(io.BytesIO(row[role]), mimetype=row[role+"_mime"], download_name=role)

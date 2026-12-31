@@ -1,0 +1,137 @@
+import importlib.util
+import io
+import json
+import re
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch, MagicMock
+
+HAS_WEB = all(importlib.util.find_spec(m) for m in ("flask", "PIL", "openpyxl"))
+HAS_LDAP = bool(importlib.util.find_spec("ldap3"))
+ROOT = Path(__file__).resolve().parents[1]
+PASSWORD = "test-only-password-123"
+
+
+@unittest.skipUnless(HAS_WEB, "optional web dependencies unavailable")
+class AuthTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        from sysadmin_toolkit.auth import hash_password
+        cls.encoded = hash_password(PASSWORD)
+
+    def setUp(self):
+        from sysadmin_toolkit.web import create_app
+        self.temp = tempfile.TemporaryDirectory()
+        self.path = Path(self.temp.name)
+        self.config = self.path / "auth.json"
+        config = {"local_users": {name: {"password_hash": self.encoded, "roles": [role]} for name, role in
+                                   [("alice", "collector"), ("bob", "collector"), ("audit", "auditor"), ("read", "viewer"), ("boss", "admin")]}}
+        self.config.write_text(json.dumps(config))
+        self.app = create_app(self.path / "registry.sqlite3", auth_config=self.config)
+        self.client = self.app.test_client()
+
+    def tearDown(self):
+        self.temp.cleanup()
+
+    def csrf(self, client, url="/login"):
+        return re.search(rb'name="csrf-token" content="([^"]+)"', client.get(url).data).group(1).decode()
+
+    def login(self, name, client=None, password=PASSWORD):
+        client = client or self.client
+        response = client.post("/api/login", json=dict(username=name,password=password,provider="local"),
+                               headers={"X-CSRF-Token": self.csrf(client)})
+        return response
+
+    def capture(self, client, asset_id="A-1"):
+        return client.post("/api/capture", headers={"X-CSRF-Token":self.csrf(client,"/capture")},
+                           data=dict(asset_id=asset_id,kind="other",name="Demo",site_id="demo",
+                                     operator="forged", overview=(io.BytesIO((ROOT/"examples/workspace-cc0.jpg").read_bytes()),"a.jpg"),
+                                     label=(io.BytesIO((ROOT/"examples/synthetic-label.png").read_bytes()),"b.png")))
+
+    def test_password_hash(self):
+        from sysadmin_toolkit.auth import hash_password, check_password
+        self.assertNotEqual(hash_password(PASSWORD), self.encoded)
+        self.assertTrue(check_password(PASSWORD, self.encoded))
+        self.assertFalse(check_password("wrong", self.encoded))
+        self.assertFalse(check_password(PASSWORD, "bad"))
+
+    def test_requires_authentication(self):
+        self.assertEqual(self.client.get("/").status_code,302)
+        self.assertEqual(self.client.get("/capture").status_code,302)
+        for endpoint in ("/api/assets","/api/capture","/api/export.xlsx"):
+            self.assertEqual(self.client.get(endpoint).status_code,401)
+
+    def test_login_csrf(self):
+        self.assertEqual(self.client.post("/api/login",json=dict(username="alice",password=PASSWORD,provider="local")).status_code,403)
+
+    def test_collector_scoped_history(self):
+        self.assertEqual(self.login("alice").json["redirect"],"/capture")
+        result = self.capture(self.client)
+        self.assertEqual(result.status_code,201,result.json)
+        self.assertEqual(self.client.get("/api/capture").json[0]["operator"],"local:alice")
+        self.assertEqual(self.client.get("/api/assets").status_code,403)
+        self.assertEqual(self.client.get("/api/export.xlsx").status_code,403)
+        bob = self.app.test_client()
+        self.assertEqual(self.login("bob",bob).status_code,200)
+        self.assertEqual(bob.get("/api/capture").json,[])
+        self.assertEqual(bob.get(f"/api/capture/{result.json['id']}/label").status_code,404)
+        view = self.app.test_client()
+        self.assertEqual(self.login("read",view).status_code,200)
+        self.assertEqual(len(view.get("/api/capture").json),1)
+        self.assertEqual(view.get(f"/api/capture/{result.json['id']}/label").status_code,200)
+
+    def test_viewer_cannot_modify(self):
+        self.assertEqual(self.login("read").status_code,200)
+        headers={"X-CSRF-Token": self.csrf(self.client,"/")}
+        self.assertEqual(self.client.post("/api/assets",json={},headers=headers).status_code,403)
+        self.assertEqual(self.client.post("/api/capture",data={},headers=headers).status_code,403)
+        self.assertEqual(self.client.get("/api/assets").status_code,200)
+
+    def test_logout_revokes_copied_session(self):
+        self.assertEqual(self.login("boss").status_code,200)
+        token=self.client.get_cookie("session").value
+        clone=self.app.test_client()
+        clone.set_cookie("session",token)
+        self.assertEqual(clone.get("/api/me").status_code,200)
+        headers={"X-CSRF-Token":self.csrf(self.client,"/")}
+        self.assertEqual(self.client.post("/api/logout",headers=headers).status_code,200)
+        self.assertEqual(clone.get("/api/me").status_code,401)
+
+    def test_rate_limit(self):
+        for _ in range(8):
+            self.assertEqual(self.login("alice",password="wrong").status_code,401)
+        self.assertEqual(self.login("alice").status_code,429)
+
+    def test_no_plaintext_config(self):
+        from sysadmin_toolkit.auth import load_auth
+        self.config.write_text(json.dumps({"local_users":{"alice":{"password_hash":PASSWORD,"roles":["collector"]}}}))
+        with self.assertRaises(ValueError):
+            load_auth(self.config)
+
+    @unittest.skipUnless(HAS_LDAP,"ldap3 unavailable")
+    def test_ldap_group_mapping_and_tls(self):
+        from sysadmin_toolkit.auth import ldap_identity
+        import ssl
+        config={"host":"dc.example.test","domain":"example.test","base_dn":"DC=example,DC=test",
+                "ca_file":"demo-ca.pem","groups":{"cn=inventory,dc=example,dc=test":["collector"]}}
+        conn=MagicMock()
+        conn.bind.return_value=True
+        conn.search.return_value=True
+        entry=MagicMock()
+        entry.entry_attributes_as_dict={"displayName":["Test User"],"memberOf":["CN=Inventory,DC=example,DC=test"]}
+        conn.entries=[entry]
+        with patch("ldap3.Tls") as tls, patch("ldap3.Server") as server, patch("ldap3.Connection",return_value=conn) as connection:
+            identity=ldap_identity(config,"alice",PASSWORD)
+            self.assertEqual(identity["roles"],["collector"])
+            self.assertEqual(tls.call_args.kwargs["validate"],ssl.CERT_REQUIRED)
+            self.assertEqual(tls.call_args.kwargs["valid_names"],[config["host"]])
+            self.assertTrue(server.call_args.kwargs["use_ssl"])
+            self.assertFalse(connection.call_args.kwargs["auto_referrals"])
+            conn.unbind.assert_called_once()
+            entry.entry_attributes_as_dict["memberOf"]=[]
+            self.assertIsNone(ldap_identity(config,"alice",PASSWORD))
+
+
+if __name__=="__main__":
+    unittest.main()

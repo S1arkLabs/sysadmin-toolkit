@@ -37,7 +37,7 @@ require browser permission and a secure context (localhost for this demo).
 
 ## Deployment roadmap
 
-This development prototype is intentionally loopback-only. Do not expose it
+The unauthenticated development prototype is intentionally loopback-only. A later opt-in authenticated server candidate is documented in [server.md](server.md). Do not expose it
 to a LAN, a tunnel, or the internet. It records the fixed actor `local-demo`,
 not an authenticated employee. No physical tablet or corporate AD was tested.
 

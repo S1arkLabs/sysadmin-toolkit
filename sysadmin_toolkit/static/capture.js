@@ -55,7 +55,7 @@ $("gps").addEventListener("click",()=>{
   },()=>{$("gps").disabled=false;message("gps-status","GPS unavailable. Select branch manually.",true);},{enableHighAccuracy:true,timeout:10000,maximumAge:0});
 });
 const params=new URLSearchParams(location.search);
-if(params.has("site")&&[...$("site").options].some(o=>o.value===params.get("site"))){
+if(!form.hidden&&params.has("site")&&[...$("site").options].some(o=>o.value===params.get("site"))){
   $("site").value=params.get("site");form.elements.room.value=(params.get("room")||"").slice(0,250);
   message("gps-status","Branch supplied by room link. Confirm before saving.");
 }

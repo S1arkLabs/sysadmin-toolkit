@@ -27,7 +27,7 @@ function renderRegistry(){
   for(const a of visible){
     const tr=node("tr");
     for(const v of [a.asset_id,label(a.kind),a.name,a.location,a.address,a.serial_number])tr.append(node("td",v||"—"));
-    const td=node("td"),button=node("button","Edit","text-button");button.type="button";button.addEventListener("click",()=>openAsset(a,true));td.append(button);tr.append(td);body.append(tr);
+    const td=node("td"),button=node("button","Edit","text-button");button.type="button";button.addEventListener("click",()=>openAsset(a,true));if(document.body.dataset.canEdit==="true")td.append(button);tr.append(td);body.append(tr);
   }
 }
 async function loadAssets(){try{assets=await api("/api/assets");renderRegistry();}catch(e){status("registry-status",e.message,true);}}

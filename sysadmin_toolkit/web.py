@@ -6,10 +6,9 @@ import secrets
 import shutil
 import sqlite3
 import tempfile
-from contextlib import contextmanager
 from pathlib import Path
 
-from flask import Flask, abort, jsonify, render_template, request, send_file, session
+from flask import Flask, abort, g, jsonify, render_template, request, send_file, session
 from PIL import Image, UnidentifiedImageError
 from werkzeug.exceptions import HTTPException
 
@@ -17,6 +16,7 @@ from . import __version__
 from .core import InputError, INVENTORY_COLUMNS, load_csv
 from .detection import EquipmentDetector
 from .vision import IMAGE_EXTENSIONS, recognize, match_photo
+from .storage import StorageError, StorageIntegrityError, postgres_connection, sqlite_connection
 
 FIELDS = (*INVENTORY_COLUMNS, "serial_number")
 KINDS = ("computer", "laptop", "display_candidate", "monitor", "printer", "thin-client",
@@ -44,29 +44,33 @@ def validate_asset(payload):
 
 
 class Registry:
-    def __init__(self, path):
-        self.path = Path(path).resolve()
-        self.path.parent.mkdir(parents=True, exist_ok=True)
+    def __init__(self, path, *, postgres_dsn=None):
+        self.postgres_dsn = postgres_dsn
+        self.path = None if postgres_dsn else Path(path).resolve()
+        if self.path is not None:
+            self.path.parent.mkdir(parents=True, exist_ok=True)
         with self.connect() as conn:
+            self.lock(conn)
             conn.execute("""CREATE TABLE IF NOT EXISTS assets (
-                asset_id TEXT PRIMARY KEY COLLATE NOCASE,
+                asset_id TEXT PRIMARY KEY,
                 kind TEXT NOT NULL, name TEXT NOT NULL,
                 location TEXT NOT NULL, address TEXT NOT NULL, serial_number TEXT NOT NULL
             )""")
+            conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS assets_id_ci ON assets(lower(asset_id))")
 
-    @contextmanager
     def connect(self):
-        conn = sqlite3.connect(self.path, timeout=5)
-        conn.row_factory = sqlite3.Row
-        try:
-            with conn:
-                yield conn
-        finally:
-            conn.close()
+        return postgres_connection(self.postgres_dsn) if self.postgres_dsn else sqlite_connection(self.path)
+
+    def lock(self, conn):
+        # Serialize compound writes on every supported backend. Never lock other databases.
+        if self.postgres_dsn:
+            conn.execute("SELECT pg_advisory_xact_lock(718304102)")
+        else:
+            conn.execute("BEGIN IMMEDIATE")
 
     def list(self):
         with self.connect() as conn:
-            return [dict(row) for row in conn.execute("SELECT * FROM assets ORDER BY asset_id COLLATE NOCASE")]
+            return [dict(row) for row in conn.execute("SELECT * FROM assets ORDER BY lower(asset_id)")]
 
     def _insert(self, conn, asset):
         conn.execute("INSERT INTO assets VALUES (?, ?, ?, ?, ?, ?)", tuple(asset[k] for k in FIELDS))
@@ -75,8 +79,9 @@ class Registry:
         asset = validate_asset(payload)
         try:
             with self.connect() as conn:
+                self.lock(conn)
                 self._insert(conn, asset)
-        except sqlite3.IntegrityError as exc:
+        except (sqlite3.IntegrityError, StorageIntegrityError) as exc:
             raise InputError("Asset ID already exists; edit the existing record") from exc
         return asset
 
@@ -86,15 +91,16 @@ class Registry:
             raise InputError("Asset ID is immutable; only its metadata can be edited")
         try:
             with self.connect() as conn:
-                existing = conn.execute("SELECT asset_id FROM assets WHERE asset_id = ?", (asset_id,)).fetchone()
+                self.lock(conn)
+                existing = conn.execute("SELECT asset_id FROM assets WHERE lower(asset_id) = lower(?)", (asset_id,)).fetchone()
                 if not existing:
                     raise InputError("Asset does not exist")
                 asset["asset_id"] = existing["asset_id"]
                 conn.execute("""UPDATE assets SET kind=?, name=?, location=?, address=?,
-                              serial_number=? WHERE asset_id=?""",
+                              serial_number=? WHERE lower(asset_id)=lower(?)""",
                              (asset["kind"], asset["name"], asset["location"],
                               asset["address"], asset["serial_number"], asset_id))
-        except sqlite3.IntegrityError as exc:
+        except (sqlite3.IntegrityError, StorageIntegrityError) as exc:
             raise InputError("Invalid asset update") from exc
         return asset
 
@@ -103,12 +109,12 @@ class Registry:
                 for row in load_csv(path, INVENTORY_COLUMNS)]
         try:
             with self.connect() as conn:
-                conn.execute("BEGIN IMMEDIATE")
+                self.lock(conn)
                 if conn.execute("SELECT 1 FROM assets LIMIT 1").fetchone():
                     raise InputError("CSV import is only allowed into an empty registry")
                 for asset in rows:
                     self._insert(conn, asset)
-        except sqlite3.IntegrityError as exc:
+        except (sqlite3.IntegrityError, StorageIntegrityError) as exc:
             raise InputError("Duplicate asset ID in import; no rows imported") from exc
 
 
@@ -139,14 +145,22 @@ def excel_file(rows):
     return data
 
 
-def create_app(database, model=None, *, import_csv=None, detector=None, sites=None):
-    """Create the local app. Model weights remain external and verified."""
+def create_app(database, model=None, *, import_csv=None, detector=None, sites=None, auth_config=None, postgres_dsn=None, server_config=None):
+    """Create the local app or explicitly configured secure server. Model weights remain external and verified."""
     app = Flask(__name__)
     app.secret_key = secrets.token_bytes(32)
     app.config.update(MAX_CONTENT_LENGTH=2 * LIMIT + 1024 * 1024,
                       SESSION_COOKIE_HTTPONLY=True, SESSION_COOKIE_SAMESITE="Strict",
                       TRUSTED_HOSTS=["127.0.0.1", "localhost"])
-    registry = Registry(database)
+    if server_config:
+        if not auth_config or not postgres_dsn:
+            raise InputError("Network mode requires authentication and PostgreSQL")
+        from werkzeug.middleware.proxy_fix import ProxyFix
+        app.secret_key = server_config["secret"]
+        app.config.update(SESSION_COOKIE_SECURE=True, TRUSTED_HOSTS=[server_config["host"]])
+        # Only the single private reverse proxy may reach this WSGI server.
+        app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1)
+    registry = Registry(database, postgres_dsn=postgres_dsn)
     if import_csv:
         registry.seed(import_csv)
     engine = detector if detector is not None else (EquipmentDetector(model) if model else None)
@@ -155,7 +169,10 @@ def create_app(database, model=None, *, import_csv=None, detector=None, sites=No
     @app.before_request
     def validate_request():
         # Reject DNS rebinding even on Flask versions without trusted-host enforcement.
-        if request.host.split(":", 1)[0].lower() not in ("127.0.0.1", "localhost"):
+        if server_config:
+            if not request.is_secure:
+                abort(400)
+        elif request.host.split(":", 1)[0].lower() not in ("127.0.0.1", "localhost"):
             abort(400)
         if request.method not in ("GET", "HEAD", "OPTIONS"):
             expected = session.get("csrf")
@@ -169,6 +186,9 @@ def create_app(database, model=None, *, import_csv=None, detector=None, sites=No
         response.headers["X-Content-Type-Options"] = "nosniff"
         response.headers["X-Frame-Options"] = "DENY"
         response.headers["Referrer-Policy"] = "no-referrer"
+        response.headers["Permissions-Policy"] = "camera=(self), geolocation=(self), microphone=()"
+        if server_config:
+            response.headers["Strict-Transport-Security"] = "max-age=31536000"
         response.headers["Content-Security-Policy"] = (
             "default-src 'self'; script-src 'self'; style-src 'self'; "
             "img-src 'self' blob: data:; connect-src 'self'; frame-ancestors 'none'; "
@@ -185,6 +205,7 @@ def create_app(database, model=None, *, import_csv=None, detector=None, sites=No
             return jsonify(error="Image exceeds upload limit" if exc.code == 413 else exc.name), exc.code
         return exc
 
+    @app.errorhandler(StorageError)
     @app.errorhandler(sqlite3.Error)
     def database_error(exc):
         return jsonify(error="Registry unavailable; retry after checking the database"), 503
@@ -193,7 +214,9 @@ def create_app(database, model=None, *, import_csv=None, detector=None, sites=No
     def dashboard():
         session.setdefault("csrf", secrets.token_hex(32))
         return render_template("inventory.html", csrf=session["csrf"], version=__version__,
-                               detector=engine is not None, ocr=has_ocr, kinds=KINDS)
+                               detector=engine is not None, ocr=has_ocr, kinds=KINDS, identity=g.get("identity"),
+                               can_edit=not g.get("identity") or bool(set(g.identity["roles"]) & {"auditor", "admin"}),
+                               can_capture=not g.get("identity") or bool(set(g.identity["roles"]) & {"collector", "auditor", "admin"}))
 
     @app.get("/api/assets")
     def list_assets():
@@ -264,13 +287,16 @@ def create_app(database, model=None, *, import_csv=None, detector=None, sites=No
         return jsonify(result)
 
     from .capture import load_sites, register_capture
+    if auth_config is not None:
+        from .auth import install_auth, load_auth
+        install_auth(app, registry, load_auth(auth_config))
     register_capture(app, registry, sites=load_sites(sites), kinds=KINDS,
                      validate_asset=validate_asset, engine=engine, has_ocr=has_ocr)
     return app
 
 
-def run_web(database, model=None, *, port=8765, import_csv=None, sites=None):
+def run_web(database, model=None, *, port=8765, import_csv=None, sites=None, auth_config=None, postgres_dsn=None):
     if not 1024 <= port <= 65535:
         raise InputError("Web port must be between 1024 and 65535")
-    create_app(database, model, import_csv=import_csv, sites=sites).run(
+    create_app(database, model, import_csv=import_csv, sites=sites, auth_config=auth_config, postgres_dsn=postgres_dsn).run(
         host="127.0.0.1", port=port, debug=False, use_reloader=False, threaded=True)
