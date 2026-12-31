@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.7.0 (development) — custom model training workflow
+
+- Dataset provenance, split leakage, bounding-box and class validation.
+- Custom YOLOX ONNX manifest, integrity checks and inference contract.
+- Kaggle training notebook and held-out COCO evaluation pipeline; no real-data benchmark claimed.
+
 ## 0.6.0 (development) — authenticated server candidate
 
 - Local password hashes, revocable sessions, role scopes and LDAPS group mapping.

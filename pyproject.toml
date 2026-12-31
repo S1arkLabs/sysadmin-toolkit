@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "sysadmin-toolkit"
-version = "0.6.0.dev0"
+version = "0.7.0.dev0"
 description = "Offline AD OU planning, inventory drift detection and local computer vision"
 readme = "README.md"
 requires-python = ">=3.10"
@@ -16,6 +16,7 @@ detection = ["numpy>=1.24,<3", "Pillow>=10,<14", "onnxruntime>=1.17,<2"]
 web = ["Flask>=3.1,<4", "Pillow>=10,<14", "openpyxl>=3.1,<4"]
 auth = ["ldap3>=2.9,<3"]
 postgres = ["psycopg[binary]>=3.2,<4"]
+training-test = ["onnx>=1.16,<2", "pycocotools>=2.0.7,<3"]
 browser-test = ["playwright>=1.50,<2"]
 
 [project.scripts]

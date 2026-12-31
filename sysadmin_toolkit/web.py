@@ -145,7 +145,7 @@ def excel_file(rows):
     return data
 
 
-def create_app(database, model=None, *, import_csv=None, detector=None, sites=None, auth_config=None, postgres_dsn=None, server_config=None):
+def create_app(database, model=None, *, import_csv=None, detector=None, sites=None, auth_config=None, postgres_dsn=None, server_config=None, model_manifest=None):
     """Create the local app or explicitly configured secure server. Model weights remain external and verified."""
     app = Flask(__name__)
     app.secret_key = secrets.token_bytes(32)
@@ -163,7 +163,9 @@ def create_app(database, model=None, *, import_csv=None, detector=None, sites=No
     registry = Registry(database, postgres_dsn=postgres_dsn)
     if import_csv:
         registry.seed(import_csv)
-    engine = detector if detector is not None else (EquipmentDetector(model) if model else None)
+    if model_manifest and not model:
+        raise InputError("A custom manifest requires its model file")
+    engine = detector if detector is not None else (EquipmentDetector(model, manifest=model_manifest) if model else None)
     has_ocr = bool(shutil.which("tesseract"))
 
     @app.before_request
@@ -295,8 +297,8 @@ def create_app(database, model=None, *, import_csv=None, detector=None, sites=No
     return app
 
 
-def run_web(database, model=None, *, port=8765, import_csv=None, sites=None, auth_config=None, postgres_dsn=None):
+def run_web(database, model=None, *, port=8765, import_csv=None, sites=None, auth_config=None, postgres_dsn=None, model_manifest=None):
     if not 1024 <= port <= 65535:
         raise InputError("Web port must be between 1024 and 65535")
-    create_app(database, model, import_csv=import_csv, sites=sites, auth_config=auth_config, postgres_dsn=postgres_dsn).run(
+    create_app(database, model, import_csv=import_csv, sites=sites, auth_config=auth_config, postgres_dsn=postgres_dsn, model_manifest=model_manifest).run(
         host="127.0.0.1", port=port, debug=False, use_reloader=False, threaded=True)

@@ -29,6 +29,7 @@ services:
       INVENTORY_SESSION_SECRET_FILE: /run/secrets/session_secret
       INVENTORY_DB_PASSWORD_FILE: /run/secrets/inventory_db_password
       INVENTORY_MODEL: ${INVENTORY_MODEL:-}
+      INVENTORY_MODEL_MANIFEST: ${INVENTORY_MODEL_MANIFEST:-}
     volumes:
       - ../private/config:/config:ro
       - ../private/models:/models:ro

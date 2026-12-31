@@ -8,6 +8,7 @@ from collections import Counter
 from pathlib import Path
 
 from .core import InputError
+from .model_manifest import verify_custom_model
 
 MODEL_SHA256 = "427cc366d34e27ff7a03e2899b5e3671425c262ea2291f88bb942bc1cc70b0f7"
 MODEL_SIZE = 20219662
@@ -83,7 +84,7 @@ def suppress(detections, iou_threshold):
     return kept
 
 
-def decode_output(output, size, scale, *, min_confidence=0.5, iou_threshold=0.45):
+def decode_output(output, size, scale, *, min_confidence=0.5, iou_threshold=0.45, class_names=None):
     """Decode raw YOLOX offsets at strides 8, 16, 32; filter IT classes."""
     np = numpy_module()
     if not (math.isfinite(min_confidence) and 0 < min_confidence <= 1):
@@ -91,7 +92,9 @@ def decode_output(output, size, scale, *, min_confidence=0.5, iou_threshold=0.45
     if not (math.isfinite(iou_threshold) and 0 < iou_threshold <= 1):
         raise InputError("IoU threshold must be in (0, 1]")
     output = np.asarray(output)
-    if output.shape != (1, 3549, 85):
+    mapping = IT_CLASSES if class_names is None else dict(enumerate(class_names))
+    class_count = 80 if class_names is None else len(class_names)
+    if output.shape != (1, 3549, 5 + class_count):
         raise InputError("Unexpected YOLOX-Tiny output shape")
     width, height = size
     if width <= 0 or height <= 0 or not math.isfinite(scale) or scale <= 0:
@@ -107,7 +110,7 @@ def decode_output(output, size, scale, *, min_confidence=0.5, iou_threshold=0.45
             continue
         class_id = int(np.argmax(row[5:]))
         probability = float(row[5 + class_id])
-        if class_id not in IT_CLASSES or not 0 <= probability <= 1:
+        if class_id not in mapping or not 0 <= probability <= 1:
             continue
         score = float(row[4]) * probability
         if score < min_confidence or abs(float(row[2])) > 20 or abs(float(row[3])) > 20:
@@ -120,7 +123,7 @@ def decode_output(output, size, scale, *, min_confidence=0.5, iou_threshold=0.45
                max(0.0, min(width, cx + w / 2)), max(0.0, min(height, cy + h / 2))]
         if box[2] <= box[0] or box[3] <= box[1]:
             continue
-        results.append({"kind": IT_CLASSES[class_id], "coco_class_id": class_id,
+        results.append({"kind": mapping[class_id], ("coco_class_id" if class_names is None else "class_id"): class_id,
                         "score": score, "box": box})
     results = suppress(results, iou_threshold)
     return [{**r, "score": round(r["score"], 4), "box": [round(x, 2) for x in r["box"]]}
@@ -130,8 +133,16 @@ def decode_output(output, size, scale, *, min_confidence=0.5, iou_threshold=0.45
 class EquipmentDetector:
     """Load a verified model once, run CPU inference for each selected photo."""
 
-    def __init__(self, model):
-        model = verify_model(model)
+    def __init__(self, model, manifest=None):
+        self.class_names = None
+        self.model_name = "YOLOX-Tiny COCO"
+        if manifest is None:
+            model = verify_model(model)
+        else:
+            model, data = verify_custom_model(model, manifest)
+            self.class_names = data["classes"]
+            self.model_name = data["model_id"]
+        class_count = 80 if self.class_names is None else len(self.class_names)
         try:
             import onnxruntime as ort
         except ImportError as exc:
@@ -144,16 +155,16 @@ class EquipmentDetector:
         inputs, outputs = self.session.get_inputs(), self.session.get_outputs()
         if (len(inputs) != 1 or inputs[0].shape != [1, 3, 416, 416]
                 or inputs[0].type != "tensor(float)" or len(outputs) != 1
-                or outputs[0].shape != [1, 3549, 85]):
+                or outputs[0].shape != [1, 3549, 5 + class_count] or outputs[0].type != "tensor(float)"):
             raise InputError("Unexpected model input/output contract")
         self.input_name = inputs[0].name
 
     def detect(self, path, *, min_confidence=0.5):
         data, dimensions, scale = prepare_image(path)
         output = self.session.run(None, {self.input_name: data})[0]
-        detections = decode_output(output, dimensions, scale, min_confidence=min_confidence)
+        detections = decode_output(output, dimensions, scale, min_confidence=min_confidence, class_names=self.class_names)
         counts = dict(sorted(Counter(d["kind"] for d in detections).items()))
-        return {"image": str(path), "model": "YOLOX-Tiny COCO",
+        return {"image": str(path), "model": self.model_name,
                 "image_size": {"width": dimensions[0], "height": dimensions[1]},
                 "status": "review_candidates" if detections else "no_supported_objects",
                 "minimum_confidence": min_confidence, "detections": detections,
