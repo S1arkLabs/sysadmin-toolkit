@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="csrf-token" content="{{ csrf }}">
+  <title>Mobile capture · S1arkLabs</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='inventory.css') }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='capture.css') }}">
+  <script defer src="{{ url_for('static', filename='capture.js') }}"></script>
+</head>
+<body>
+<header class="topbar"><a class="brand" href="/"><span class="brand-mark">S1</span><span>S1arkLabs <small>Inventory AI</small></span></a><span class="version">Local demo · v{{ version }}</span></header>
+<main class="capture-main">
+  <div class="overview"><div><h1>Inventory capture</h1><p>Photograph one item and its identification label.</p></div><a class="secondary" href="/">Registry</a></div>
+  <form id="capture-form" class="panel capture-form">
+    <div class="panel-header"><div><h2>Photographs</h2><p>Both photos are kept with the completed observation.</p></div></div>
+    <div class="capture-photos">
+      <section class="capture-photo">
+        <h3>1. Equipment</h3>
+        <img id="overview-preview" alt="Equipment preview" hidden>
+        <button type="button" class="primary camera-open" data-role="overview">Open camera</button>
+        <label class="photo-file">Choose photo<input type="file" id="overview-file" accept="image/jpeg,image/png,image/webp" capture="environment"></label>
+      </section>
+      <section class="capture-photo">
+        <h3>2. Identification label</h3>
+        <img id="label-preview" alt="Label preview" hidden>
+        <button type="button" class="primary camera-open" data-role="label">Open camera</button>
+        <label class="photo-file">Choose photo<input type="file" id="label-file" accept="image/jpeg,image/png,image/webp" capture="environment"></label>
+      </section>
+    </div>
+    <div class="capture-content">
+      <button type="button" id="analyze" class="secondary" {% if not detector and not ocr %}disabled{% endif %}>Analyze both photos</button>
+      <p class="hint">{% if not detector and not ocr %}Vision engines unavailable. Enter details manually.{% else %}Review suggested results before saving.{% endif %}</p>
+      <div id="analysis" class="status" role="status"></div>
+      <pre id="recognized" hidden></pre>
+      <h2>Equipment details</h2>
+      <div class="form-grid">
+        <label>Asset ID<input name="asset_id" required maxlength="64" placeholder="ASSET-001"></label>
+        <label>Category<select name="kind" required><option value="other">Other</option>{% for kind in kinds if kind != 'other' %}<option value="{{ kind }}">{{ kind.replace('_',' ').replace('-',' ') }}</option>{% endfor %}</select></label>
+        <label class="full">Name<input name="name" required maxlength="250"></label>
+        <label class="full">Serial number (optional)<input name="serial_number" maxlength="250"></label>
+      </div>
+      <h2>Location</h2>
+      <div class="form-grid">
+        <label class="full">Branch<select id="site" name="site_id" required><option value="">Select a branch</option>{% for site in sites %}<option value="{{ site.id }}">{{ site.name }}</option>{% endfor %}</select></label>
+        <button type="button" id="gps" class="secondary">Use my location</button>
+        <span id="gps-status" role="status" class="hint">GPS is optional if you select a branch.</span>
+        <label class="full">Room (optional)<input name="room" maxlength="250" placeholder="Room or QR link"></label>
+      </div>
+      <label id="existing-wrap" class="check" hidden><input id="confirm-existing" type="checkbox"> Confirm a new observation of this existing asset</label>
+      <div id="save-status" role="status" class="status"></div>
+      <button type="submit" class="primary" id="save">Save inventory observation</button>
+    </div>
+  </form>
+  <section class="panel">
+    <div class="panel-header"><div><h2>Observation history</h2><p>Original photographs and server-recorded timestamps.</p></div></div>
+    <div id="history" class="capture-content" role="region" aria-label="Observation history"></div>
+  </section>
+  <p class="hint">Unauthenticated local demonstration. Operator: local-demo. Not for company network deployment.</p>
+</main>
+<dialog id="camera-dialog">
+  <div class="dialog-heading"><h2>Take photo</h2><button class="close-button" id="camera-close" type="button" aria-label="Close camera">×</button></div>
+  <video id="camera-video" playsinline autoplay muted></video>
+  <div class="dialog-actions"><button type="button" class="primary" id="camera-shot" disabled>Take photo</button></div>
+</dialog>
+</body>
+</html>

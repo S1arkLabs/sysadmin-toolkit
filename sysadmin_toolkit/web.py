@@ -20,7 +20,7 @@ from .vision import IMAGE_EXTENSIONS, recognize, match_photo
 
 FIELDS = (*INVENTORY_COLUMNS, "serial_number")
 KINDS = ("computer", "laptop", "display_candidate", "monitor", "printer", "thin-client",
-         "server", "network", "cell_phone", "keyboard", "mouse", "other")
+         "server", "network", "cell_phone", "keyboard", "mouse", "desk", "chair", "other")
 LIMIT = 20 * 1024 * 1024
 MAX_PIXELS = 40_000_000
 
@@ -139,11 +139,11 @@ def excel_file(rows):
     return data
 
 
-def create_app(database, model=None, *, import_csv=None, detector=None):
+def create_app(database, model=None, *, import_csv=None, detector=None, sites=None):
     """Create the local app. Model weights remain external and verified."""
     app = Flask(__name__)
     app.secret_key = secrets.token_bytes(32)
-    app.config.update(MAX_CONTENT_LENGTH=LIMIT + 1024 * 1024,
+    app.config.update(MAX_CONTENT_LENGTH=2 * LIMIT + 1024 * 1024,
                       SESSION_COOKIE_HTTPONLY=True, SESSION_COOKIE_SAMESITE="Strict",
                       TRUSTED_HOSTS=["127.0.0.1", "localhost"])
     registry = Registry(database)
@@ -263,11 +263,14 @@ def create_app(database, model=None, *, import_csv=None, detector=None):
                 result["ocr"] = match_photo(recognize(path, lang=request.form.get("lang", "eng")), registry.list())
         return jsonify(result)
 
+    from .capture import load_sites, register_capture
+    register_capture(app, registry, sites=load_sites(sites), kinds=KINDS,
+                     validate_asset=validate_asset, engine=engine, has_ocr=has_ocr)
     return app
 
 
-def run_web(database, model=None, *, port=8765, import_csv=None):
+def run_web(database, model=None, *, port=8765, import_csv=None, sites=None):
     if not 1024 <= port <= 65535:
         raise InputError("Web port must be between 1024 and 65535")
-    create_app(database, model, import_csv=import_csv).run(
+    create_app(database, model, import_csv=import_csv, sites=sites).run(
         host="127.0.0.1", port=port, debug=False, use_reloader=False, threaded=True)

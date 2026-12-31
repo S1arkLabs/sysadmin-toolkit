@@ -16,3 +16,9 @@ The optional web dashboard is loopback-only and single-user, without authenticat
 Do not expose it on a LAN or via a public tunnel. It has host and CSRF checks,
 size limits and security headers, but is not a hardened multi-user service.
 The SQLite registry is private; keep backups outside version control.
+
+The development mobile capture route stores original photos (including
+potential EXIF metadata) in the private SQLite database. It is not an
+authenticated employee workflow; the fixed local-demo operator is not proof of
+identity. Do not deploy on a company network before production authentication,
+authorization, HTTPS, protected storage, retention policy and security testing.

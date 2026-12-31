@@ -1,0 +1,213 @@
+"""Local two-photo inventory prototype with transactional evidence history."""
+import hashlib
+import io
+import json
+import math
+import re
+import secrets
+from datetime import datetime, timezone
+from pathlib import Path
+
+from flask import abort, jsonify, render_template, request, send_file, session
+from PIL import Image, UnidentifiedImageError
+
+from .core import InputError
+from . import __version__
+
+PHOTO_LIMIT = 20 * 1024 * 1024
+FORMATS = {"JPEG": "image/jpeg", "PNG": "image/png", "WEBP": "image/webp"}
+
+
+def text_value(value, name, maximum=250):
+    if not isinstance(value, str) or len(value) > maximum or any(ord(c) < 32 for c in value):
+        raise InputError(f"Invalid {name}")
+    return value.strip()
+
+
+def coordinate(value, low, high):
+    try:
+        n = float(value)
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise InputError("Invalid coordinates") from exc
+    if not math.isfinite(n) or not low <= n <= high:
+        raise InputError("Invalid coordinates")
+    return n
+
+
+def distance_m(lat, lon, other_lat, other_lon):
+    a, b = math.radians(lat), math.radians(other_lat)
+    dlat = b - a
+    dlon = math.radians(other_lon - lon)
+    x = math.sin(dlat / 2) ** 2 + math.cos(a) * math.cos(b) * math.sin(dlon / 2) ** 2
+    return 6371000 * 2 * math.asin(math.sqrt(min(1, x)))
+
+
+def load_sites(path):
+    if path is None:
+        return [{"id": "demo", "name": "Demo branch", "latitude": 0.0,
+                 "longitude": 0.0, "radius_m": 200}]
+    try:
+        data = json.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise InputError("Cannot read site configuration") from exc
+    if not isinstance(data, list) or not data or len(data) > 1000:
+        raise InputError("Expected 1–1000 sites")
+    sites = {}
+    for item in data:
+        if not isinstance(item, dict):
+            raise InputError("Invalid site")
+        key = text_value(item.get("id"), "site ID", 64)
+        name = text_value(item.get("name"), "site name")
+        if not re.fullmatch(r"[a-zA-Z0-9_-]+", key) or not name or key in sites:
+            raise InputError("Invalid or duplicate site ID or missing name")
+        sites[key] = {"id": key, "name": name,
+                      "latitude": coordinate(item.get("latitude"), -90, 90),
+                      "longitude": coordinate(item.get("longitude"), -180, 180),
+                      "radius_m": coordinate(item.get("radius_m"), 10, 5000)}
+    return list(sites.values())
+
+
+def locate(sites, lat, lon, accuracy):
+    lat, lon = coordinate(lat, -90, 90), coordinate(lon, -180, 180)
+    accuracy = coordinate(accuracy, 0, 100000)
+    # Require the entire accuracy circle to be inside only one site, and
+    # not intersect another: ambiguous fixes always require manual selection.
+    candidates = []
+    for site in sites:
+        distance = distance_m(lat, lon, site["latitude"], site["longitude"])
+        if distance <= site["radius_m"] + accuracy:
+            candidates.append((site, distance))
+    if len(candidates) == 1 and candidates[0][1] + accuracy <= candidates[0][0]["radius_m"]:
+        return candidates[0][0]["id"]
+    return None
+
+
+def read_photo(upload):
+    if not upload or not upload.filename:
+        raise InputError("Both photographs are required")
+    data = upload.stream.read(PHOTO_LIMIT + 1)
+    if not 0 < len(data) <= PHOTO_LIMIT:
+        raise InputError("Each photo must be 1 byte to 20 MiB")
+    try:
+        with Image.open(io.BytesIO(data)) as img:
+            mime = FORMATS.get(img.format)
+            if not mime or img.width * img.height > 40_000_000 or getattr(img, "n_frames", 1) != 1:
+                raise InputError("Use a single JPEG, PNG or WebP image up to 40 million pixels")
+            img.verify()
+        with Image.open(io.BytesIO(data)) as img:
+            img.load()
+    except (UnidentifiedImageError, OSError, Image.DecompressionBombError) as exc:
+        raise InputError("Invalid photograph") from exc
+    return data, mime, hashlib.sha256(data).hexdigest()
+
+
+def register_capture(app, registry, *, sites, kinds, validate_asset, engine, has_ocr):
+    from .vision import recognize, match_photo
+    from tempfile import TemporaryDirectory
+    site_index = {site["id"]: site for site in sites}
+    with registry.connect() as conn:
+        conn.execute("""CREATE TABLE IF NOT EXISTS observations (
+            id TEXT PRIMARY KEY, asset_id TEXT NOT NULL, kind TEXT NOT NULL,
+            name TEXT NOT NULL, serial_number TEXT NOT NULL, site_id TEXT NOT NULL,
+            site_name TEXT NOT NULL, room TEXT NOT NULL, source TEXT NOT NULL,
+            recorded_at TEXT NOT NULL, operator TEXT NOT NULL, ocr_text TEXT NOT NULL,
+            overview BLOB NOT NULL, overview_mime TEXT NOT NULL, overview_sha256 TEXT NOT NULL,
+            label BLOB NOT NULL, label_mime TEXT NOT NULL, label_sha256 TEXT NOT NULL
+        )""")
+        conn.execute("CREATE INDEX IF NOT EXISTS observation_asset ON observations(asset_id COLLATE NOCASE)")
+
+    @app.get("/capture")
+    def capture_page():
+        session.setdefault("csrf", secrets.token_hex(32))
+        return render_template("capture.html", csrf=session["csrf"], version=__version__,
+                               sites=sites, kinds=kinds, detector=engine is not None, ocr=has_ocr)
+
+    @app.post("/api/capture/locate")
+    def locate_site():
+        data = request.get_json()
+        if not isinstance(data, dict):
+            raise InputError("Expected a GPS fix")
+        key = locate(sites, data.get("latitude"), data.get("longitude"), data.get("accuracy"))
+        return jsonify(site_id=key, source="gps" if key else "manual")
+
+    @app.post("/api/capture/analyze")
+    def analyze_pair():
+        overview = read_photo(request.files.get("overview"))
+        label = read_photo(request.files.get("label"))
+        if overview[2] == label[2]:
+            raise InputError("Take two different photos")
+        suffix = {v: "." + k.lower().replace("jpeg", "jpg") for k, v in FORMATS.items()}
+        result = {"detection": None, "ocr": None, "review_required": True}
+        with TemporaryDirectory(prefix="s1ark-capture-") as directory:
+            for name, photo in (("overview", overview), ("label", label)):
+                path = Path(directory) / (name + suffix[photo[1]])
+                path.write_bytes(photo[0])
+                if name == "overview" and engine:
+                    result["detection"] = engine.detect(path, min_confidence=0.5)
+                    result["detection"].pop("image", None)
+                elif name == "label" and has_ocr:
+                    result["ocr"] = match_photo(recognize(path, lang=request.form.get("lang", "eng")), registry.list())
+        return jsonify(result)
+
+    @app.post("/api/capture")
+    def save_capture():
+        overview = read_photo(request.files.get("overview"))
+        label = read_photo(request.files.get("label"))
+        if overview[2] == label[2]:
+            raise InputError("Take two different photos")
+        site_id = request.form.get("site_id", "")
+        if site_id not in site_index:
+            raise InputError("Confirm a branch")
+        site = site_index[site_id]
+        room = text_value(request.form.get("room", ""), "room")
+        source = "manual"
+        if request.form.get("source") == "gps":
+            if locate(sites, request.form.get("latitude"), request.form.get("longitude"),
+                      request.form.get("accuracy")) == site_id:
+                source = "gps"
+            else:
+                raise InputError("GPS does not confidently match this branch; select it manually")
+        raw_ocr = request.form.get("ocr_text", "")
+        if len(raw_ocr) > 10000:
+            raise InputError("OCR result exceeds 10000 characters")
+        asset = validate_asset(dict(asset_id=request.form.get("asset_id", ""),
+                                    name=request.form.get("name", ""), kind=request.form.get("kind", ""),
+                                    location=site["name"] + (f" / {room}" if room else ""),
+                                    address="", serial_number=request.form.get("serial_number", "")))
+        key = secrets.token_hex(16)
+        recorded_at = datetime.now(timezone.utc).isoformat()
+        operator = "local-demo"  # Not an authenticated employee; never trust submitted identity.
+        with registry.connect() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            existing = conn.execute("SELECT * FROM assets WHERE asset_id=?", (asset["asset_id"],)).fetchone()
+            if existing:
+                if request.form.get("confirm_existing") != "true":
+                    return jsonify(error="Asset already exists; explicitly confirm a new observation"), 409
+                asset["asset_id"] = existing["asset_id"]
+                conn.execute("UPDATE assets SET kind=?, name=?, location=?, serial_number=? WHERE asset_id=?",
+                             (asset["kind"], asset["name"], asset["location"], asset["serial_number"], asset["asset_id"]))
+            else:
+                registry._insert(conn, asset)
+            conn.execute("INSERT INTO observations VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                         (key, asset["asset_id"], asset["kind"], asset["name"], asset["serial_number"],
+                          site_id, site["name"], room, source, recorded_at, operator, raw_ocr,
+                          *overview, *label))
+        return jsonify(id=key, asset_id=asset["asset_id"], recorded_at=recorded_at), 201
+
+    @app.get("/api/capture")
+    def list_captures():
+        with registry.connect() as conn:
+            rows = conn.execute("""SELECT id,asset_id,kind,name,serial_number,site_id,site_name,room,
+                    source,recorded_at,operator,ocr_text,overview_sha256,label_sha256
+                    FROM observations ORDER BY recorded_at DESC, id DESC""")
+            return jsonify([dict(row) for row in rows])
+
+    @app.get("/api/capture/<key>/<role>")
+    def evidence(key, role):
+        if role not in ("overview", "label") or not re.fullmatch(r"[a-f0-9]{32}", key):
+            abort(404)
+        with registry.connect() as conn:
+            row = conn.execute(f"SELECT {role}, {role}_mime FROM observations WHERE id=?", (key,)).fetchone()
+        if row is None:
+            abort(404)
+        return send_file(io.BytesIO(row[0]), mimetype=row[1], download_name=role)

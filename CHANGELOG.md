@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.5.0 (development) — mobile capture prototype
+
+- Two distinct photographs with browser camera and native camera/file fallback.
+- Device detection and separate label OCR, followed by human confirmation.
+- Configurable site geofences, conservative location matching and optional room links.
+- Atomic observation history and original image evidence, with explicit duplicate confirmation.
+- Local demo only; corporate identity, HTTPS and multi-user deployment remain future work.
+
 ## 0.4.0 — local web dashboard
 
 - Local-only Flask inventory interface with image upload, YOLOX bounding boxes and OCR review.

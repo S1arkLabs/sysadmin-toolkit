@@ -1,0 +1,4 @@
+[
+  {"id": "demo-a", "name": "Demo branch A", "latitude": 0.001, "longitude": 0.001, "radius_m": 100},
+  {"id": "demo-b", "name": "Demo branch B", "latitude": 0.025, "longitude": 0.025, "radius_m": 150}
+]

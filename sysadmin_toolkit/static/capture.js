@@ -1,0 +1,96 @@
+"use strict";
+const $=id=>document.getElementById(id);
+const form=$("capture-form"), token=document.querySelector('meta[name="csrf-token"]').content;
+const photos={}, previews={}; let fix=null, rawOCR="", stream=null, role=null, busy=false, generation=0, cameraVersion=0;
+function message(id,text,error=false){$(id).textContent=text;$(id).classList.toggle("error",error);}
+async function api(url,options={}){
+  const res=await fetch(url,{...options,headers:{...(options.headers||{}),"X-CSRF-Token":token}});
+  const body=await res.json().catch(()=>({error:"Unexpected response"}));
+  if(!res.ok){const e=new Error(body.error||"Request failed");e.status=res.status;throw e;}return body;
+}
+function setPhoto(key,file){
+  if(!file)return;
+  if(!file.size||file.size>20*1024*1024){message("save-status","Photo must be nonempty and up to 20 MiB.",true);return;}
+  if(previews[key])URL.revokeObjectURL(previews[key]);
+  photos[key]=file;previews[key]=URL.createObjectURL(file);
+  $(key+"-preview").src=previews[key];$(key+"-preview").hidden=false;
+  generation++;rawOCR="";$("recognized").hidden=true;message("analysis","");
+  if(key==="overview"&&!$("site").value&&!$("gps").disabled)$("gps").click();
+}
+for(const key of ["overview","label"]){$(key+"-file").addEventListener("change",e=>setPhoto(key,e.target.files[0]));}
+function closeCamera(){cameraVersion++;if(stream)stream.getTracks().forEach(t=>t.stop());stream=null;$("camera-video").srcObject=null;$("camera-shot").disabled=true;if($("camera-dialog").open)$("camera-dialog").close();}
+$("camera-close").addEventListener("click",closeCamera);
+$("camera-dialog").addEventListener("close",()=>{if(stream)stream.getTracks().forEach(t=>t.stop());stream=null;$("camera-video").srcObject=null;cameraVersion++;});
+for(const button of document.querySelectorAll(".camera-open"))button.addEventListener("click",async()=>{
+  role=button.dataset.role;const current=++cameraVersion;
+  try{
+    if(!navigator.mediaDevices?.getUserMedia)throw new Error("Camera not available");
+    $("camera-dialog").showModal();
+    const opened=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:"environment"}},audio:false});
+    if(current!==cameraVersion||!$("camera-dialog").open){opened.getTracks().forEach(t=>t.stop());return;}
+    stream=opened;$("camera-video").srcObject=stream;await $("camera-video").play();$("camera-shot").disabled=false;
+  }catch(e){if(current===cameraVersion){closeCamera();message("save-status","Browser camera unavailable. Use Choose photo to take a picture.",true);}}
+});
+$("camera-shot").addEventListener("click",()=>{
+  const video=$("camera-video"), canvas=document.createElement("canvas"), target=role;
+  if(!video.videoWidth||!video.videoHeight)return;
+  canvas.width=video.videoWidth;canvas.height=video.videoHeight;canvas.getContext("2d").drawImage(video,0,0);
+  canvas.toBlob(blob=>{if(blob)setPhoto(target,new File([blob],target+".jpg",{type:"image/jpeg"}));},"image/jpeg",.92);
+  closeCamera();
+});
+function photoData(){if(!photos.overview||!photos.label)throw new Error("Take both photographs first.");const data=new FormData();for(const key of ["overview","label"])data.append(key,photos[key]);return data;}
+let siteGeneration=0;
+$("site").addEventListener("change",()=>{siteGeneration++;fix=null;message("gps-status","Branch selected manually.");});
+form.elements.asset_id.addEventListener("input",()=>{$("confirm-existing").checked=false;$("existing-wrap").hidden=true;});
+$("gps").addEventListener("click",()=>{
+  if(!navigator.geolocation){message("gps-status","GPS unavailable. Select branch manually.",true);return;}
+  $("gps").disabled=true;const requestGeneration=siteGeneration;
+  navigator.geolocation.getCurrentPosition(async pos=>{
+    const current={latitude:pos.coords.latitude,longitude:pos.coords.longitude,accuracy:pos.coords.accuracy};
+    try{const r=await api("/api/capture/locate",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(current)});
+      if(requestGeneration!==siteGeneration)return;
+      if(r.site_id){$("site").value=r.site_id;fix=current;message("gps-status","Branch located by GPS.");}
+      else{fix=null;message("gps-status","No confident match. Select branch manually.",true);}
+    }catch(e){fix=null;message("gps-status",e.message,true);}finally{$("gps").disabled=false;}
+  },()=>{$("gps").disabled=false;message("gps-status","GPS unavailable. Select branch manually.",true);},{enableHighAccuracy:true,timeout:10000,maximumAge:0});
+});
+const params=new URLSearchParams(location.search);
+if(params.has("site")&&[...$("site").options].some(o=>o.value===params.get("site"))){
+  $("site").value=params.get("site");form.elements.room.value=(params.get("room")||"").slice(0,250);
+  message("gps-status","Branch supplied by room link. Confirm before saving.");
+}
+$("analyze").addEventListener("click",async()=>{
+  if(busy)return;busy=true;$("analyze").disabled=true;$("save").disabled=true;const current=generation;
+  try{
+    message("analysis","Analyzing locally…");
+    const result=await api("/api/capture/analyze",{method:"POST",body:photoData()});
+    if(current!==generation)return;
+    const detections=result.detection?.detections||[],ocr=result.ocr;
+    if(detections.length===1){const kind=detections[0].kind;if([...form.elements.kind.options].some(o=>o.value===kind)){form.elements.kind.value=kind;if(!form.elements.name.value)form.elements.name.value=kind.replaceAll("_"," ");}}
+    rawOCR=ocr?.ocr_text||"";$("recognized").textContent=rawOCR;$("recognized").hidden=!rawOCR;
+    if(ocr?.serial_candidates.length===1&&!form.elements.serial_number.value)form.elements.serial_number.value=ocr.serial_candidates[0];
+    if(ocr?.candidate_asset_ids.length===1&&!form.elements.asset_id.value)form.elements.asset_id.value=ocr.candidate_asset_ids[0];
+    message("analysis","Review result. Object candidates: "+detections.map(d=>d.kind).join(", ")+". Enter or confirm the asset ID.");
+  }catch(e){message("analysis",e.message,true);}finally{busy=false;$("analyze").disabled=false;$("save").disabled=false;}
+});
+async function history(){
+  try{
+    const rows=await api("/api/capture"), area=$("history");area.replaceChildren();
+    if(!rows.length)area.textContent="No observations yet.";
+    for(const row of rows){const item=document.createElement("article");item.className="observation";const head=document.createElement("strong");head.textContent=row.asset_id+" · "+row.name;const meta=document.createElement("p");meta.textContent=[row.site_name,row.room,new Date(row.recorded_at).toLocaleString(),row.operator].filter(Boolean).join(" · ");item.append(head,meta);
+      const links=document.createElement("div");for(const [role,title] of [["overview","Equipment photo"],["label","Label photo"]]){const a=document.createElement("a");a.href="/api/capture/"+row.id+"/"+role;a.textContent=title;a.target="_blank";a.rel="noopener noreferrer";links.append(a);}item.append(links);area.append(item);}
+  }catch(e){message("save-status",e.message,true);}
+}
+form.addEventListener("submit",async e=>{
+  e.preventDefault();if(busy)return;busy=true;$("save").disabled=true;
+  try{
+    const data=photoData();for(const [k,v] of new FormData(form))data.append(k,v);
+    data.append("ocr_text",rawOCR);data.append("confirm_existing",String($("confirm-existing").checked));
+    if(fix){data.append("source","gps");for(const [k,v] of Object.entries(fix))data.append(k,String(v));}
+    const result=await api("/api/capture",{method:"POST",body:data});
+    for(const key of ["overview","label"]){delete photos[key];if(previews[key])URL.revokeObjectURL(previews[key]);delete previews[key];$(key+"-preview").removeAttribute("src");$(key+"-preview").hidden=true;$(key+"-file").value="";}
+    const site=$("site").value, room=form.elements.room.value;form.reset();$("site").value=site;form.elements.room.value=room;fix=null;message("gps-status","Branch retained for next item; update if you move.");rawOCR="";$("recognized").hidden=true;message("analysis","");$("existing-wrap").hidden=true;
+    message("save-status","Saved "+result.asset_id+". Ready for the next item.");await history();
+  }catch(err){if(err.status===409)$("existing-wrap").hidden=false;message("save-status",err.message,true);}finally{busy=false;$("save").disabled=false;}
+});
+history();
