@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.9.0 (development) — queued recognition
+
+- Persistent background photo analysis, fast single-screen review or deferred review.
+- Four status labels, retry failed jobs and preserve original evidence.
+- Exclude explicitly labeled credential lines from automated OCR output (best effort).
+
 ## 0.8.0 (development) — streamlined label capture
 
 - Manufacturer, model and optional multiline description with conservative labeled OCR suggestions.

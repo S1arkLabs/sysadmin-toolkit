@@ -106,10 +106,24 @@ def build_index(inventory):
     return assets, serials
 
 
+# Best-effort exclusion: credentials must not become searchable inventory metadata.
+_SECRET_LINE = re.compile(r"\b(?:password|passwd|passphrase|pin|wps|network key|access key|username|пароль|пин-код)\b", re.I)
+
+
+def safe_label_words(words):
+    lines = {}
+    for word in words:
+        lines.setdefault(word.line, []).append(word)
+    return [word for line in lines.values()
+            if not _SECRET_LINE.search(" ".join(w.text for w in line))
+            for word in line]
+
+
 def match_photo(words, inventory, *, minimum_confidence=80):
     """Evidence-backed proposed matches; never update inventory."""
     if not math.isfinite(minimum_confidence) or not 0 <= minimum_confidence <= 100:
         raise InputError("Minimum OCR confidence must be between 0 and 100")
+    words = safe_label_words(words)
     assets, serial_index = build_index(inventory)
     evidence = []
     for word in words:
@@ -157,7 +171,7 @@ def extract_label_fields(words):
     candidates = {"manufacturer": set(), "model": set(), "asset_id": set()}
     descriptions = []
     lines = {}
-    for word in words:
+    for word in safe_label_words(words):
         lines.setdefault(word.line, []).append(word)
     for line in lines.values():
         if any(word.confidence < 80 for word in line):

@@ -21,6 +21,10 @@ Without a model or Tesseract, the manual two-photo workflow still works.
 6. Save. The registry and evidence history are updated in one SQLite transaction.
    A known new ID and name can be saved directly. Missing identity or duplicate candidates from the mobile UI are saved as pending observations with both images, without creating or changing an authoritative asset. An auditor or administrator can subsequently resolve pending observations; matching an existing ID requires explicit confirmation at review.
 
+By default batch mode uploads both images once a branch is selected, then permits the next capture after server acknowledgement. A persistent database-backed worker processes the images. A completed result within two seconds may open a quick review dialog if the user has not started the next item; slower results appear in the queue. Blue means processing, red failed (retry or edit), yellow pending confirmation, green confirmed. Uncheck batch mode to use the synchronous/manual workflow above. Failed jobs retain both photos. A collector can confirm their own queued new asset; duplicate IDs require an auditor. A stopped worker can reclaim abandoned jobs after five minutes. This is a pilot queue, not yet load-tested for multiple branches.
+
+Automated OCR excludes obvious credential-bearing lines on a best-effort basis, not as guaranteed redaction. Original evidence remains sensitive and must not be published. Training and validation use synthetic or explicitly licensed public material.
+
 Manufacturer, model and optional description are also stored in the registry and observation history, and exported with CSV/XLSX. OCR suggestions are only taken from explicitly labeled high-confidence lines; the raw text and photos remain available for review.
 
 The original files (JPEG, PNG or WebP) are saved as database BLOBs together with

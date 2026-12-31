@@ -37,4 +37,4 @@ def create_production_app():
     model = os.environ.get("INVENTORY_MODEL") or None
     return create_app(None, model, sites=sites, auth_config=config, postgres_dsn=dsn,
                       server_config={"host":host,"secret":secret},
-                      model_manifest=os.environ.get("INVENTORY_MODEL_MANIFEST") or None)
+                      model_manifest=os.environ.get("INVENTORY_MODEL_MANIFEST") or None, start_worker=True)
