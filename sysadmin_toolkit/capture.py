@@ -103,7 +103,7 @@ def read_photo(upload):
 
 
 def register_capture(app, registry, *, sites, kinds, validate_asset, engine, has_ocr):
-    from .vision import recognize, match_photo
+    from .vision import recognize, match_photo, extract_label_fields
     from tempfile import TemporaryDirectory
     site_index = {site["id"]: site for site in sites}
     with registry.connect() as conn:
@@ -116,6 +116,7 @@ def register_capture(app, registry, *, sites, kinds, validate_asset, engine, has
             overview BYTEA NOT NULL, overview_mime TEXT NOT NULL, overview_sha256 TEXT NOT NULL,
             label BYTEA NOT NULL, label_mime TEXT NOT NULL, label_sha256 TEXT NOT NULL
         )""")
+        registry.ensure_details(conn, "observations")
         conn.execute("CREATE INDEX IF NOT EXISTS observation_asset ON observations(lower(asset_id))")
 
     @app.get("/capture")
@@ -123,7 +124,8 @@ def register_capture(app, registry, *, sites, kinds, validate_asset, engine, has
         session.setdefault("csrf", secrets.token_hex(32))
         return render_template("capture.html", csrf=session["csrf"], version=__version__,
                                sites=sites, kinds=kinds, detector=engine is not None, ocr=has_ocr, identity=g.get("identity"),
-                               can_capture=not g.get("identity") or allowed(g.identity, {"collector", "auditor"}))
+                               can_capture=not g.get("identity") or allowed(g.identity, {"collector", "auditor"}),
+                               can_review=not g.get("identity") or allowed(g.identity, {"auditor"}))
 
     @app.post("/api/capture/locate")
     def locate_site():
@@ -151,7 +153,9 @@ def register_capture(app, registry, *, sites, kinds, validate_asset, engine, has
                 elif name == "label" and has_ocr:
                     identity = g.get("identity")
                     inventory = registry.list() if not identity or allowed(identity, {"viewer", "auditor"}) else []
-                    result["ocr"] = match_photo(recognize(path, lang=request.form.get("lang", "eng")), inventory)
+                    words = recognize(path, lang=request.form.get("lang", "eng"))
+                    result["ocr"] = match_photo(words, inventory)
+                    result["ocr"]["metadata"] = extract_label_fields(words)
         return jsonify(result)
 
     @app.post("/api/capture")
@@ -175,10 +179,16 @@ def register_capture(app, registry, *, sites, kinds, validate_asset, engine, has
         raw_ocr = request.form.get("ocr_text", "")
         if len(raw_ocr) > 10000:
             raise InputError("OCR result exceeds 10000 characters")
-        asset = validate_asset(dict(asset_id=request.form.get("asset_id", ""),
-                                    name=request.form.get("name", ""), kind=request.form.get("kind", ""),
+        raw_id = request.form.get("asset_id", "").strip()
+        raw_name = request.form.get("name", "").strip()
+        pending = not raw_id or not raw_name
+        asset = validate_asset(dict(asset_id=raw_id or "PENDING", name=raw_name or "Unidentified item",
+                                    kind=request.form.get("kind", "other"),
                                     location=site["name"] + (f" / {room}" if room else ""),
-                                    address="", serial_number=request.form.get("serial_number", "")))
+                                    address="", serial_number=request.form.get("serial_number", ""),
+                                    manufacturer=request.form.get("manufacturer", ""), model=request.form.get("model", ""),
+                                    description=request.form.get("description", "")))
+        if not raw_id: asset["asset_id"] = ""
         key = secrets.token_hex(16)
         recorded_at = datetime.now(timezone.utc).isoformat()
         identity = g.get("identity")
@@ -186,19 +196,27 @@ def register_capture(app, registry, *, sites, kinds, validate_asset, engine, has
         with registry.connect() as conn:
             registry.lock(conn)
             existing = conn.execute("SELECT * FROM assets WHERE lower(asset_id)=lower(?)", (asset["asset_id"],)).fetchone()
-            if existing:
-                if request.form.get("confirm_existing") != "true":
+            if existing and request.form.get("confirm_existing") != "true":
+                if request.form.get("defer_duplicates") == "true":
+                    pending = True
+                else:
                     return jsonify(error="Asset already exists; explicitly confirm a new observation"), 409
+            if existing and not pending:
                 asset["asset_id"] = existing["asset_id"]
-                conn.execute("UPDATE assets SET kind=?, name=?, location=?, serial_number=? WHERE lower(asset_id)=lower(?)",
-                             (asset["kind"], asset["name"], asset["location"], asset["serial_number"], asset["asset_id"]))
-            else:
+                # A resurvey without optional label data must not erase known metadata.
+                for field in ("manufacturer", "model", "description"):
+                    if not asset[field]:
+                        asset[field] = existing[field]
+                conn.execute("UPDATE assets SET kind=?, name=?, location=?, serial_number=?,manufacturer=?,model=?,description=? WHERE lower(asset_id)=lower(?)",
+                             tuple(asset[field] for field in ("kind","name","location","serial_number","manufacturer","model","description","asset_id")))
+            elif not pending:
                 registry._insert(conn, asset)
-            conn.execute("INSERT INTO observations VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            status = "pending" if pending else "confirmed"
+            conn.execute("""INSERT INTO observations (id,asset_id,kind,name,serial_number,site_id,site_name,room,source,recorded_at,operator,ocr_text,overview,overview_mime,overview_sha256,label,label_mime,label_sha256,manufacturer,model,description,status) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
                          (key, asset["asset_id"], asset["kind"], asset["name"], asset["serial_number"],
                           site_id, site["name"], room, source, recorded_at, operator, raw_ocr,
-                          *overview, *label))
-        return jsonify(id=key, asset_id=asset["asset_id"], recorded_at=recorded_at), 201
+                          *overview, *label, asset["manufacturer"], asset["model"], asset["description"], status))
+        return jsonify(id=key, asset_id=asset["asset_id"], recorded_at=recorded_at, status=status), 201
 
     @app.get("/api/capture")
     def list_captures():
@@ -206,11 +224,51 @@ def register_capture(app, registry, *, sites, kinds, validate_asset, engine, has
         limited = identity and not allowed(identity, {"viewer", "auditor"})
         with registry.connect() as conn:
             query = """SELECT id,asset_id,kind,name,serial_number,site_id,site_name,room,
-                    source,recorded_at,operator,ocr_text,overview_sha256,label_sha256 FROM observations"""
+                    source,recorded_at,operator,ocr_text,overview_sha256,label_sha256,manufacturer,model,description,status,resolved_by,resolved_at FROM observations"""
             args = (identity["id"],) if limited else ()
             rows = conn.execute(query + (" WHERE operator=?" if limited else "") +
                                 " ORDER BY recorded_at DESC, id DESC", args)
             return jsonify([dict(row) for row in rows])
+
+    @app.post("/api/capture/<key>/resolve")
+    def resolve_capture(key):
+        identity = g.get("identity")
+        if identity and not allowed(identity, {"auditor"}):
+            abort(403)
+        if not re.fullmatch(r"[a-f0-9]{32}", key):
+            abort(404)
+        data = request.get_json()
+        if not isinstance(data, dict):
+            raise InputError("Expected reviewed asset identity")
+        with registry.connect() as conn:
+            registry.lock(conn)
+            row = conn.execute("SELECT id,asset_id,name,kind,serial_number,manufacturer,model,description,site_name,room,status FROM observations WHERE id=?", (key,)).fetchone()
+            if not row:
+                abort(404)
+            if row["status"] != "pending":
+                return jsonify(error="Observation already reviewed"), 409
+            asset = validate_asset(dict(asset_id=data.get("asset_id", ""), name=data.get("name", ""),
+                kind=data.get("kind", row["kind"]), serial_number=data.get("serial_number", row["serial_number"]),
+                manufacturer=data.get("manufacturer", row["manufacturer"]), model=data.get("model", row["model"]),
+                description=data.get("description", row["description"]), address="",
+                location=row["site_name"] + (f" / {row['room']}" if row["room"] else "")))
+            existing = conn.execute("SELECT * FROM assets WHERE lower(asset_id)=lower(?)", (asset["asset_id"],)).fetchone()
+            if existing:
+                if data.get("confirm_existing") is not True:
+                    return jsonify(error="Existing ID: explicitly confirm the match"), 409
+                asset["asset_id"] = existing["asset_id"]
+                for field in ("manufacturer","model","description","serial_number"):
+                    if not asset[field]: asset[field]=existing[field]
+                fields = ("kind","name","location","serial_number","manufacturer","model","description")
+                conn.execute("UPDATE assets SET " + ",".join(k+"=?" for k in fields) +
+                             " WHERE lower(asset_id)=lower(?)", tuple(asset[k] for k in fields)+(asset["asset_id"],))
+            else:
+                registry._insert(conn, asset)
+            conn.execute("""UPDATE observations SET asset_id=?,name=?,kind=?,serial_number=?,manufacturer=?,model=?,description=?,
+                         status='confirmed',resolved_at=?,resolved_by=? WHERE id=?""",
+                         tuple(asset[k] for k in ("asset_id","name","kind","serial_number","manufacturer","model","description"))+
+                         (datetime.now(timezone.utc).isoformat(),identity["id"] if identity else "local-demo",key))
+        return jsonify(status="confirmed",asset_id=asset["asset_id"])
 
     @app.get("/api/capture/<key>/<role>")
     def evidence(key, role):

@@ -16,6 +16,7 @@ function setPhoto(key,file){
   $(key+"-preview").src=previews[key];$(key+"-preview").hidden=false;
   generation++;rawOCR="";$("recognized").hidden=true;message("analysis","");
   if(key==="overview"&&!$("site").value&&!$("gps").disabled)$("gps").click();
+  if(photos.overview&&photos.label&&!$("analyze").disabled&&!busy)$("analyze").click();
 }
 for(const key of ["overview","label"]){$(key+"-file").addEventListener("change",e=>setPhoto(key,e.target.files[0]));}
 function closeCamera(){cameraVersion++;if(stream)stream.getTracks().forEach(t=>t.stop());stream=null;$("camera-video").srcObject=null;$("camera-shot").disabled=true;if($("camera-dialog").open)$("camera-dialog").close();}
@@ -68,29 +69,47 @@ $("analyze").addEventListener("click",async()=>{
     const detections=result.detection?.detections||[],ocr=result.ocr;
     if(detections.length===1){const kind=detections[0].kind;if([...form.elements.kind.options].some(o=>o.value===kind)){form.elements.kind.value=kind;if(!form.elements.name.value)form.elements.name.value=kind.replaceAll("_"," ");}}
     rawOCR=ocr?.ocr_text||"";$("recognized").textContent=rawOCR;$("recognized").hidden=!rawOCR;
+    for(const key of ["manufacturer","model","description"]){if(ocr?.metadata?.[key]&&!form.elements[key].value)form.elements[key].value=ocr.metadata[key];}
     if(ocr?.serial_candidates.length===1&&!form.elements.serial_number.value)form.elements.serial_number.value=ocr.serial_candidates[0];
-    if(ocr?.candidate_asset_ids.length===1&&!form.elements.asset_id.value)form.elements.asset_id.value=ocr.candidate_asset_ids[0];
-    message("analysis","Review result. Object candidates: "+detections.map(d=>d.kind).join(", ")+". Enter or confirm the asset ID.");
+    if(!form.elements.asset_id.value){
+      if(ocr?.metadata?.asset_id)form.elements.asset_id.value=ocr.metadata.asset_id;
+      else if(ocr?.candidate_asset_ids.length===1)form.elements.asset_id.value=ocr.candidate_asset_ids[0];
+    }
+    message("analysis","Analysis complete. Edit any field if necessary, then save.");
   }catch(e){message("analysis",e.message,true);}finally{busy=false;$("analyze").disabled=false;$("save").disabled=false;}
 });
 async function history(){
   try{
     const rows=await api("/api/capture"), area=$("history");area.replaceChildren();
     if(!rows.length)area.textContent="No observations yet.";
-    for(const row of rows){const item=document.createElement("article");item.className="observation";const head=document.createElement("strong");head.textContent=row.asset_id+" · "+row.name;const meta=document.createElement("p");meta.textContent=[row.site_name,row.room,new Date(row.recorded_at).toLocaleString(),row.operator].filter(Boolean).join(" · ");item.append(head,meta);
-      const links=document.createElement("div");for(const [role,title] of [["overview","Equipment photo"],["label","Label photo"]]){const a=document.createElement("a");a.href="/api/capture/"+row.id+"/"+role;a.textContent=title;a.target="_blank";a.rel="noopener noreferrer";links.append(a);}item.append(links);area.append(item);}
+    for(const row of rows){const item=document.createElement("article");item.className="observation";const head=document.createElement("strong");head.textContent=(row.asset_id||"Unidentified asset")+" · "+row.name+(row.status==="pending"?" · Needs review":"");const meta=document.createElement("p");meta.textContent=[row.site_name,row.room,new Date(row.recorded_at).toLocaleString(),row.operator].filter(Boolean).join(" · ");item.append(head,meta);const details=document.createElement("p");details.textContent=[row.manufacturer,row.model,row.description].filter(Boolean).join(" · ");if(details.textContent)item.append(details);
+      const links=document.createElement("div");for(const [role,title] of [["overview","Equipment photo"],["label","Label photo"]]){const a=document.createElement("a");a.href="/api/capture/"+row.id+"/"+role;a.textContent=title;a.target="_blank";a.rel="noopener noreferrer";links.append(a);}item.append(links);
+      if(row.status==="pending"&&document.body.dataset.canReview==="true"){
+        const review=document.createElement("form");review.className="form-grid";
+        for(const [key,title] of [["asset_id","Asset ID"],["name","Name"],["serial_number","Serial"],["manufacturer","Manufacturer"],["model","Model"],["description","Description"]]){
+          const label=document.createElement("label");label.textContent=title;
+          const input=document.createElement(key==="description"?"textarea":"input");input.name=key;input.value=row[key]||"";input.maxLength=key==="description"?2000:key==="asset_id"?64:250;input.required=key==="asset_id"||key==="name";label.append(input);review.append(label);
+        }
+        const kindLabel=document.createElement("label");kindLabel.textContent="Category";const kindSelect=form.elements.kind.cloneNode(true);kindSelect.value=row.kind;kindLabel.append(kindSelect);review.append(kindLabel);
+        const label=document.createElement("label");label.className="check full";const check=document.createElement("input");check.type="checkbox";label.append(check,document.createTextNode("Match an existing asset (if appropriate)"));review.append(label);
+        const button=document.createElement("button");button.className="primary full";button.textContent="Confirm reviewed record";review.append(button);
+        const feedback=document.createElement("p");feedback.setAttribute("role","status");review.append(feedback);
+        review.addEventListener("submit",async e=>{e.preventDefault();button.disabled=true;try{const data=Object.fromEntries(new FormData(review));data.confirm_existing=check.checked;await api("/api/capture/"+row.id+"/resolve",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(data)});await history();}catch(e){feedback.textContent=e.message;button.disabled=false;}});
+        item.append(review);
+      }
+      area.append(item);}
   }catch(e){message("save-status",e.message,true);}
 }
 form.addEventListener("submit",async e=>{
   e.preventDefault();if(busy)return;busy=true;$("save").disabled=true;
   try{
     const data=photoData();for(const [k,v] of new FormData(form))data.append(k,v);
-    data.append("ocr_text",rawOCR);data.append("confirm_existing",String($("confirm-existing").checked));
+    data.append("defer_duplicates","true");data.append("ocr_text",rawOCR);data.append("confirm_existing",String($("confirm-existing").checked));
     if(fix){data.append("source","gps");for(const [k,v] of Object.entries(fix))data.append(k,String(v));}
     const result=await api("/api/capture",{method:"POST",body:data});
     for(const key of ["overview","label"]){delete photos[key];if(previews[key])URL.revokeObjectURL(previews[key]);delete previews[key];$(key+"-preview").removeAttribute("src");$(key+"-preview").hidden=true;$(key+"-file").value="";}
     const site=$("site").value, room=form.elements.room.value;form.reset();$("site").value=site;form.elements.room.value=room;fix=null;message("gps-status","Branch retained for next item; update if you move.");rawOCR="";$("recognized").hidden=true;message("analysis","");$("existing-wrap").hidden=true;
-    message("save-status","Saved "+result.asset_id+". Ready for the next item.");await history();
+    message("save-status",result.status==="pending"?"Photos saved for later review. Ready for the next item.":"Saved "+result.asset_id+". Ready for the next item.");await history();
   }catch(err){if(err.status===409)$("existing-wrap").hidden=false;message("save-status",err.message,true);}finally{busy=false;$("save").disabled=false;}
 });
 history();

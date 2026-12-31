@@ -63,7 +63,7 @@
         <div class="panel-header registry-header"><div><h2>Equipment registry</h2><p>Confirmed records stored on this computer.</p></div><div class="actions"><a href="/api/export.csv" class="secondary">CSV</a><a href="/api/export.xlsx" class="secondary">Export Excel</a></div></div>
         <div id="registry-status" role="status" class="status"></div>
         <div class="table-toolbar"><label class="sr-only" for="search">Search equipment</label><input id="search" type="search" placeholder="Search ID, name, location or serial…"><label class="sr-only" for="kind-filter">Filter by equipment type</label><select id="kind-filter"><option value="">All types</option>{% for kind in kinds %}<option value="{{ kind }}">{{ kind.replace('_',' ').replace('-',' ') }}</option>{% endfor %}</select><span id="filtered-count"></span></div>
-        <div class="table-wrapper"><table><thead><tr><th>Asset ID</th><th>Type</th><th>Name</th><th>Location</th><th>Address</th><th>Serial</th><th><span class="sr-only">Action</span></th></tr></thead><tbody id="registry-body"></tbody></table></div>
+        <div class="table-wrapper"><table><thead><tr><th>Asset ID</th><th>Type</th><th>Name</th><th>Location</th><th>Address</th><th>Serial</th><th>Manufacturer</th><th>Model</th><th>Description</th><th><span class="sr-only">Action</span></th></tr></thead><tbody id="registry-body"></tbody></table></div>
       </section>
     </main>
   </div>
@@ -78,6 +78,9 @@
         <label>Location<input name="location" maxlength="250" placeholder="Office 201"></label>
         <label>Address<input name="address" maxlength="250" placeholder="IP or hostname"></label>
         <label class="full">Serial number<input name="serial_number" maxlength="250"></label>
+        <label>Manufacturer<input name="manufacturer" maxlength="250"></label>
+        <label>Model<input name="model" maxlength="250"></label>
+        <label class="full">Description<textarea name="description" maxlength="2000" rows="3"></textarea></label>
       </div>
       <div class="dialog-actions"><button type="button" id="cancel-dialog" class="secondary">Cancel</button><button type="submit" class="primary">Save equipment</button></div>
     </form>

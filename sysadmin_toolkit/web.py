@@ -15,10 +15,11 @@ from werkzeug.exceptions import HTTPException
 from . import __version__
 from .core import InputError, INVENTORY_COLUMNS, load_csv
 from .detection import EquipmentDetector
-from .vision import IMAGE_EXTENSIONS, recognize, match_photo
+from .vision import IMAGE_EXTENSIONS, recognize, match_photo, extract_label_fields
 from .storage import StorageError, StorageIntegrityError, postgres_connection, sqlite_connection
 
-FIELDS = (*INVENTORY_COLUMNS, "serial_number")
+DETAIL_FIELDS = ("manufacturer", "model", "description")
+FIELDS = (*INVENTORY_COLUMNS, "serial_number", *DETAIL_FIELDS)
 KINDS = ("computer", "laptop", "display_candidate", "monitor", "printer", "thin-client",
          "server", "network", "cell_phone", "keyboard", "mouse", "desk", "chair", "other")
 LIMIT = 20 * 1024 * 1024
@@ -31,7 +32,7 @@ def validate_asset(payload):
     result = {}
     for key in FIELDS:
         value = payload.get(key, "")
-        if not isinstance(value, str) or len(value) > 250 or any(ord(c) < 32 for c in value):
+        if not isinstance(value, str) or len(value) > (2000 if key == "description" else 250) or any(ord(c) < 32 and not (key == "description" and c in "\n\r") for c in value):
             raise InputError(f"Invalid value in {key}")
         result[key] = value.strip()
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._/-]{0,63}", result["asset_id"]):
@@ -56,7 +57,23 @@ class Registry:
                 kind TEXT NOT NULL, name TEXT NOT NULL,
                 location TEXT NOT NULL, address TEXT NOT NULL, serial_number TEXT NOT NULL
             )""")
+            self.ensure_details(conn, "assets")
             conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS assets_id_ci ON assets(lower(asset_id))")
+
+    def ensure_details(self, conn, table):
+        if table not in ("assets", "observations"):
+            raise ValueError("Invalid metadata table")
+        if self.postgres_dsn:
+            existing = {row["column_name"] for row in conn.execute(
+                "SELECT column_name FROM information_schema.columns WHERE table_schema=current_schema() AND table_name=?", (table,))}
+        else:
+            existing = {row["name"] for row in conn.execute(f"PRAGMA table_info({table})")}
+        fields = dict.fromkeys(DETAIL_FIELDS, "")
+        if table == "observations":
+            fields.update(status="confirmed", resolved_by="", resolved_at="")
+        for field, default in fields.items():
+            if field not in existing:
+                conn.execute(f"ALTER TABLE {table} ADD COLUMN {field} TEXT NOT NULL DEFAULT '{default}'")
 
     def connect(self):
         return postgres_connection(self.postgres_dsn) if self.postgres_dsn else sqlite_connection(self.path)
@@ -73,7 +90,7 @@ class Registry:
             return [dict(row) for row in conn.execute("SELECT * FROM assets ORDER BY lower(asset_id)")]
 
     def _insert(self, conn, asset):
-        conn.execute("INSERT INTO assets VALUES (?, ?, ?, ?, ?, ?)", tuple(asset[k] for k in FIELDS))
+        conn.execute("INSERT INTO assets (" + ",".join(FIELDS) + ") VALUES (" + ",".join("?" for _ in FIELDS) + ")", tuple(asset[k] for k in FIELDS))
 
     def insert(self, payload):
         asset = validate_asset(payload)
@@ -92,14 +109,16 @@ class Registry:
         try:
             with self.connect() as conn:
                 self.lock(conn)
-                existing = conn.execute("SELECT asset_id FROM assets WHERE lower(asset_id) = lower(?)", (asset_id,)).fetchone()
+                existing = conn.execute("SELECT * FROM assets WHERE lower(asset_id) = lower(?)", (asset_id,)).fetchone()
                 if not existing:
                     raise InputError("Asset does not exist")
                 asset["asset_id"] = existing["asset_id"]
-                conn.execute("""UPDATE assets SET kind=?, name=?, location=?, address=?,
-                              serial_number=? WHERE lower(asset_id)=lower(?)""",
-                             (asset["kind"], asset["name"], asset["location"],
-                              asset["address"], asset["serial_number"], asset_id))
+                for field in DETAIL_FIELDS:
+                    if field not in payload:
+                        asset[field] = existing[field]
+                fields = FIELDS[1:]
+                conn.execute("UPDATE assets SET " + ",".join(f"{field}=?" for field in fields) +
+                             " WHERE lower(asset_id)=lower(?)", tuple(asset[field] for field in fields) + (asset_id,))
         except (sqlite3.IntegrityError, StorageIntegrityError) as exc:
             raise InputError("Invalid asset update") from exc
         return asset
@@ -135,7 +154,7 @@ def excel_file(rows):
             cell = sheet.cell(row=row_index, column=index)
             cell.value = row[key]
             cell.data_type = "s"
-    for index, width in enumerate((20, 20, 35, 25, 22, 24), 1):
+    for index, width in enumerate((20, 20, 35, 25, 22, 24, 24, 24, 65), 1):
         sheet.column_dimensions[get_column_letter(index)].width = width
     sheet.freeze_panes = "A2"
     sheet.auto_filter.ref = sheet.dimensions
@@ -285,7 +304,9 @@ def create_app(database, model=None, *, import_csv=None, detector=None, sites=No
                 result["detection"] = engine.detect(path, min_confidence=score)
                 result["detection"].pop("image", None)
             if run_ocr:
-                result["ocr"] = match_photo(recognize(path, lang=request.form.get("lang", "eng")), registry.list())
+                words = recognize(path, lang=request.form.get("lang", "eng"))
+                result["ocr"] = match_photo(words, registry.list())
+                result["ocr"]["metadata"] = extract_label_fields(words)
         return jsonify(result)
 
     from .capture import load_sites, register_capture

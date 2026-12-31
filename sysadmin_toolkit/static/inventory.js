@@ -23,10 +23,10 @@ function renderRegistry(){
   const visible=assets.filter(a=>(!kind||a.kind===kind)&&Object.values(a).some(v=>String(v).toLowerCase().includes(term)));
   $("filtered-count").textContent=visible.length+" shown";
   const body=$("registry-body");body.replaceChildren();
-  if(!visible.length){const tr=node("tr"),td=node("td",assets.length?"No records match your filters.":"No confirmed equipment yet. Add equipment or analyze a photo.","empty-table");td.colSpan=7;tr.append(td);body.append(tr);}
+  if(!visible.length){const tr=node("tr"),td=node("td",assets.length?"No records match your filters.":"No confirmed equipment yet. Add equipment or analyze a photo.","empty-table");td.colSpan=10;tr.append(td);body.append(tr);}
   for(const a of visible){
     const tr=node("tr");
-    for(const v of [a.asset_id,label(a.kind),a.name,a.location,a.address,a.serial_number])tr.append(node("td",v||"—"));
+    for(const v of [a.asset_id,label(a.kind),a.name,a.location,a.address,a.serial_number,a.manufacturer,a.model,a.description])tr.append(node("td",v||"—"));
     const td=node("td"),button=node("button","Edit","text-button");button.type="button";button.addEventListener("click",()=>openAsset(a,true));if(document.body.dataset.canEdit==="true")td.append(button);tr.append(td);body.append(tr);
   }
 }
@@ -37,7 +37,7 @@ function openAsset(initial={},editing=false){
   form.reset();editId=editing?initial.asset_id:null;
   $("asset-heading").textContent=editing?"Edit equipment":"Add equipment";
   status("asset-status");
-  for(const key of ["asset_id","kind","name","location","address","serial_number"]){
+  for(const key of ["asset_id","kind","name","location","address","serial_number","manufacturer","model","description"]){
     if(initial[key]!==undefined&&initial[key]!==null)form.elements[key].value=initial[key];
   }
   form.elements.asset_id.readOnly=editing;
@@ -107,7 +107,7 @@ function showResults(result){
         if(found){const edit=node("button","Review "+id,"secondary");edit.type="button";edit.addEventListener("click",()=>openAsset(found,true));card.append(edit);}
       }
     }
-    if(o.serial_candidates.length){card.append(node("p","Serial candidates: "+o.serial_candidates.join(", ")));const add=node("button","Review label as new asset","secondary");add.type="button";add.addEventListener("click",()=>openAsset({serial_number:o.serial_candidates.length===1?o.serial_candidates[0]:"",kind:"other"}));card.append(add);}
+    if(o.serial_candidates.length){card.append(node("p","Serial candidates: "+o.serial_candidates.join(", ")));const add=node("button","Review label as new asset","secondary");add.type="button";add.addEventListener("click",()=>openAsset({serial_number:o.serial_candidates.length===1?o.serial_candidates[0]:"",kind:"other",...o.metadata}));card.append(add);}
     if(o.ocr_text)card.append(node("pre",o.ocr_text));
     card.append(node("p","OCR is image-level; a serial is not automatically associated with any bounding box."));area.append(card);
   }
