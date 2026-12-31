@@ -7,6 +7,7 @@ import sys
 from pathlib import Path
 
 from . import __version__
+from .detection import EquipmentDetector
 from .vision import recognize, match_photo, build_index
 from .core import InputError, INVENTORY_COLUMNS, load_csv, load_policy, plan_ou, inventory_diff
 
@@ -23,7 +24,7 @@ def csv_text(rows):
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(description="Review-only AD planning, inventory comparison and local OCR")
+    parser = argparse.ArgumentParser(description="Review-only AD planning, inventory comparison and local machine vision")
     parser.add_argument("--version", action="version", version=__version__)
     commands = parser.add_subparsers(dest="command", required=True)
     plan = commands.add_parser("ad-plan", help="Plan OU moves from an exported computer list")
@@ -39,7 +40,13 @@ def main(argv=None):
     vision.add_argument("--lang", default="eng", help="Installed Tesseract languages, e.g. eng+rus")
     vision.add_argument("--min-confidence", type=float, default=80)
     vision.add_argument("--timeout", type=int, default=30, help="Maximum OCR seconds per image")
-    for command in (plan, diff, vision):
+    detect = commands.add_parser("inventory-detect", help="Detect IT equipment in photos using local YOLOX-Tiny")
+    detect.add_argument("--image", type=Path, action="append", required=True, help="Image file; repeat for a batch")
+    detect.add_argument("--model", type=Path, required=True, help="Verified official YOLOX-Tiny ONNX model")
+    detect.add_argument("--min-confidence", type=float, default=0.5)
+    detect.add_argument("--inventory", type=Path, help="Optionally run image-level OCR matching against inventory")
+    detect.add_argument("--ocr-lang", default="eng")
+    for command in (plan, diff, vision, detect):
         command.add_argument("--output", type=Path, help="New output file (never overwrites)")
     args = parser.parse_args(argv)
     try:
@@ -51,7 +58,7 @@ def main(argv=None):
             rows = inventory_diff(load_csv(args.before, INVENTORY_COLUMNS),
                                   load_csv(args.after, INVENTORY_COLUMNS))
             payload = json.dumps(rows, indent=2, ensure_ascii=False) + "\n"
-        else:
+        elif args.command == "inventory-vision":
             inventory = load_csv(args.inventory, INVENTORY_COLUMNS)
             build_index(inventory)
             rows = []
@@ -59,6 +66,19 @@ def main(argv=None):
                 words = recognize(photo, lang=args.lang, timeout=args.timeout)
                 result = match_photo(words, inventory, minimum_confidence=args.min_confidence)
                 rows.append(dict(image=str(photo), **result))
+            payload = json.dumps(rows, indent=2, ensure_ascii=False) + "\n"
+        else:
+            detector = EquipmentDetector(args.model)
+            inventory = load_csv(args.inventory, INVENTORY_COLUMNS) if args.inventory else None
+            if inventory is not None:
+                build_index(inventory)
+            rows = []
+            for photo in args.image:
+                result = detector.detect(photo, min_confidence=args.min_confidence)
+                if inventory is not None:
+                    result["image_level_label_review"] = match_photo(
+                        recognize(photo, lang=args.ocr_lang), inventory)
+                rows.append(result)
             payload = json.dumps(rows, indent=2, ensure_ascii=False) + "\n"
         if args.output:
             with args.output.open("x", encoding="utf-8", newline="") as output:

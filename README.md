@@ -1,11 +1,11 @@
 # SysAdmin Toolkit
 
 Offline, review-first tools for IT administrators managing Windows endpoints,
-Active Directory and mixed device inventories. No credentials, network scan or directory connection. The core has no runtime dependencies; optional local vision uses Tesseract.
+Active Directory and mixed device inventories. No credentials, network scan or directory connection. The core has no runtime dependencies; optional local vision uses Tesseract and YOLOX-Tiny via ONNX Runtime.
 
 [Русская документация](docs/README.ru.md) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md)
 
-## What works in v0.2.0
+## What works in v0.3.0
 
 - **AD OU planner:** map a computer naming convention to site and role OUs;
   export move candidates, existing placements and exceptions for human review.
@@ -14,6 +14,9 @@ Active Directory and mixed device inventories. No credentials, network scan or d
 - **Inventory Vision:** local LSTM OCR reads photographed asset labels and
   proposes matches by exact asset ID or explicitly labeled manufacturer serial.
   [Installation and usage](docs/vision.md).
+- **Inventory Detect:** detect laptops, display candidates, mice, keyboards and
+  phones with local YOLOX-Tiny object detection; review bounding boxes and counts.
+  [Installation and usage](docs/detection.md).
 - JSON output for automation; spreadsheet-friendly CSV for AD plans.
 
 This is an offline planner, not an AD management console. It does not apply
@@ -43,6 +46,14 @@ The OCR report is review-only and never updates the inventory. See [vision docum
 The first command produces one keep, one move candidate, and three review
 records. Inventory diff reports one added device, one missing device and one
 changed printer. A missing record does not prove a device was decommissioned.
+
+The optional YOLOX demo requires the detection extra and separately downloaded
+model weights (see [detection documentation](docs/detection.md)):
+
+```sh
+python -m pip install ".[detection]"
+python -m sysadmin_toolkit inventory-detect --model models/yolox_tiny.onnx --image examples/workspace-cc0.jpg
+```
 
 ## Input format
 
@@ -74,8 +85,11 @@ No real organization data should be committed to this repository.
 
 Run the tests above. CI is configured for Windows and Linux with Python 3.10,
 3.12 and 3.13; Linux CI installs Tesseract for real OCR tests. Windows CI
-runs the core tests and skips OCR integration when Tesseract is unavailable. Optional local installation:
+runs the core tests and skips OCR integration when Tesseract is unavailable.
+An additional Linux job tests detector preprocessing and decoding with optional
+packages; real YOLOX inference can be tested locally with the supplied fixture
+and the externally downloaded model. Optional local installation:
 `python -m pip install .`. License: MIT.
 
-Roadmap: visual device classification and QR scanning, validated AD lab integration, thin-client setup profiles without
+Roadmap: IT-specific object detection training (printers, PCs, servers, network equipment) and QR scanning, validated AD lab integration, thin-client setup profiles without
 credentials, and deployment planning for remote-management agents.

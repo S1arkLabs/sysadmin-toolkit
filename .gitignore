@@ -8,3 +8,8 @@ dist/
 private/
 reports/
 local/
+
+models/
+*.onnx
+*.pth
+*.pt

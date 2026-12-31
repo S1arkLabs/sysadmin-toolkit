@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.3.0 — public version
+
+- Optional CPU-based YOLOX-Tiny object detection for five IT-related COCO classes.
+- Bounding boxes, confidence scores, tentative counts, overlap suppression.
+- Optional image-level inventory OCR matching, with no automatic asset changes.
+- Pinned external model, licensed public photo fixture, detector tests and documentation.
+
 ## 0.2.0 — public version
 
 - Optional offline neural OCR with Tesseract LSTM.
