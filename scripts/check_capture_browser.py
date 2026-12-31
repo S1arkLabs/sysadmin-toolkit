@@ -33,6 +33,7 @@ def main():
                 errors = []
                 page.on("pageerror", lambda e: errors.append(str(e)))
                 page.goto(f"http://127.0.0.1:{server.server_port}/capture")
+                page.locator("#batch-mode").uncheck()
                 page.get_by_role("button", name="Open camera").first.click()
                 page.get_by_role("button", name="Take photo", exact=True).wait_for()
                 expect(page.locator("#camera-shot")).to_be_enabled()
@@ -55,6 +56,21 @@ def main():
                 result = page.request.get(f"http://127.0.0.1:{server.server_port}/api/capture").json()
                 assert result[0]["source"] == "gps" and result[0]["room"] == ""
                 print("Mobile browser passed: camera, two photo uploads, review, GPS, save, evidence links")
+                # Exercise a slow queue with deterministic worker timing.
+                page.locator("#batch-mode").check()
+                for _ in range(2):
+                    page.locator("#overview-file").set_input_files(str(ROOT / "examples" / "workspace-cc0.jpg"))
+                    page.locator("#label-file").set_input_files(str(ROOT / "examples" / "synthetic-label.png"))
+                    expect(page.locator("#save-status")).to_contain_text("Photos saved")
+                    expect(page.locator("#overview-preview")).to_be_hidden()
+                expect(page.locator("#history .processing")).to_have_count(2)
+                page.wait_for_timeout(2200)
+                assert app.extensions["inventory_job_tick"]()
+                assert app.extensions["inventory_job_tick"]()
+                expect(page.locator("#history .pending")).to_have_count(2,timeout=20000)
+                expect(page.locator("#quick-review")).not_to_be_visible()
+                assert not errors, errors
+                print("Background queue passed: capture next item, deferred review, preserved images")
                 browser.close()
         finally:
             server.shutdown()

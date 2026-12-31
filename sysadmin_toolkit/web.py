@@ -70,7 +70,7 @@ class Registry:
             existing = {row["name"] for row in conn.execute(f"PRAGMA table_info({table})")}
         fields = dict.fromkeys(DETAIL_FIELDS, "")
         if table == "observations":
-            fields.update(status="confirmed", resolved_by="", resolved_at="")
+            fields.update(status="confirmed", resolved_by="", resolved_at="", job_started="", job_claim="", job_error="")
         for field, default in fields.items():
             if field not in existing:
                 conn.execute(f"ALTER TABLE {table} ADD COLUMN {field} TEXT NOT NULL DEFAULT '{default}'")
@@ -164,7 +164,7 @@ def excel_file(rows):
     return data
 
 
-def create_app(database, model=None, *, import_csv=None, detector=None, sites=None, auth_config=None, postgres_dsn=None, server_config=None, model_manifest=None):
+def create_app(database, model=None, *, import_csv=None, detector=None, sites=None, auth_config=None, postgres_dsn=None, server_config=None, model_manifest=None, start_worker=False):
     """Create the local app or explicitly configured secure server. Model weights remain external and verified."""
     app = Flask(__name__)
     app.secret_key = secrets.token_bytes(32)
@@ -314,12 +314,12 @@ def create_app(database, model=None, *, import_csv=None, detector=None, sites=No
         from .auth import install_auth, load_auth
         install_auth(app, registry, load_auth(auth_config))
     register_capture(app, registry, sites=load_sites(sites), kinds=KINDS,
-                     validate_asset=validate_asset, engine=engine, has_ocr=has_ocr)
+                     validate_asset=validate_asset, engine=engine, has_ocr=has_ocr, start_worker=start_worker)
     return app
 
 
 def run_web(database, model=None, *, port=8765, import_csv=None, sites=None, auth_config=None, postgres_dsn=None, model_manifest=None):
     if not 1024 <= port <= 65535:
         raise InputError("Web port must be between 1024 and 65535")
-    create_app(database, model, import_csv=import_csv, sites=sites, auth_config=auth_config, postgres_dsn=postgres_dsn, model_manifest=model_manifest).run(
+    create_app(database, model, import_csv=import_csv, sites=sites, auth_config=auth_config, postgres_dsn=postgres_dsn, model_manifest=model_manifest, start_worker=True).run(
         host="127.0.0.1", port=port, debug=False, use_reloader=False, threaded=True)

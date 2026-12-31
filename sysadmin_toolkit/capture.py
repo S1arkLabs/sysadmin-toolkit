@@ -5,7 +5,9 @@ import json
 import math
 import re
 import secrets
-from datetime import datetime, timezone
+import threading
+import time
+from datetime import datetime, timezone, timedelta
 from pathlib import Path
 
 from flask import abort, g, jsonify, render_template, request, send_file, session
@@ -102,7 +104,7 @@ def read_photo(upload):
     return data, mime, hashlib.sha256(data).hexdigest()
 
 
-def register_capture(app, registry, *, sites, kinds, validate_asset, engine, has_ocr):
+def register_capture(app, registry, *, sites, kinds, validate_asset, engine, has_ocr, start_worker=False):
     from .vision import recognize, match_photo, extract_label_fields
     from tempfile import TemporaryDirectory
     site_index = {site["id"]: site for site in sites}
@@ -135,12 +137,7 @@ def register_capture(app, registry, *, sites, kinds, validate_asset, engine, has
         key = locate(sites, data.get("latitude"), data.get("longitude"), data.get("accuracy"))
         return jsonify(site_id=key, source="gps" if key else "manual")
 
-    @app.post("/api/capture/analyze")
-    def analyze_pair():
-        overview = read_photo(request.files.get("overview"))
-        label = read_photo(request.files.get("label"))
-        if overview[2] == label[2]:
-            raise InputError("Take two different photos")
+    def analyze_images(overview, label, lang="eng", inventory=()):
         suffix = {v: "." + k.lower().replace("jpeg", "jpg") for k, v in FORMATS.items()}
         result = {"detection": None, "ocr": None, "review_required": True}
         with TemporaryDirectory(prefix="s1ark-capture-") as directory:
@@ -151,11 +148,96 @@ def register_capture(app, registry, *, sites, kinds, validate_asset, engine, has
                     result["detection"] = engine.detect(path, min_confidence=0.5)
                     result["detection"].pop("image", None)
                 elif name == "label" and has_ocr:
-                    identity = g.get("identity")
-                    inventory = registry.list() if not identity or allowed(identity, {"viewer", "auditor"}) else []
-                    words = recognize(path, lang=request.form.get("lang", "eng"))
+                    words = recognize(path, lang=lang)
                     result["ocr"] = match_photo(words, inventory)
                     result["ocr"]["metadata"] = extract_label_fields(words)
+        return result
+
+    @app.post("/api/capture/queue")
+    def queue_capture():
+        overview = read_photo(request.files.get("overview"))
+        label = read_photo(request.files.get("label"))
+        if overview[2] == label[2]:
+            raise InputError("Take two different photos")
+        site_id = request.form.get("site_id", "")
+        if site_id not in site_index:
+            raise InputError("Confirm a branch")
+        site = site_index[site_id]
+        room = text_value(request.form.get("room", ""), "room")
+        source = "manual"
+        if request.form.get("source") == "gps":
+            if locate(sites, request.form.get("latitude"), request.form.get("longitude"), request.form.get("accuracy")) != site_id:
+                raise InputError("GPS does not confidently match this branch")
+            source = "gps"
+        identity = g.get("identity")
+        operator = identity["id"] if identity else "local-demo"
+        key = secrets.token_hex(16)
+        with registry.connect() as conn:
+            registry.lock(conn)
+            if conn.execute("SELECT COUNT(*) AS n FROM observations WHERE status='processing' AND operator=?", (operator,)).fetchone()["n"] >= 100:
+                return jsonify(error="Queue is full; wait for processing"), 429
+            conn.execute("""INSERT INTO observations (id,asset_id,kind,name,serial_number,site_id,site_name,room,source,recorded_at,operator,ocr_text,
+                overview,overview_mime,overview_sha256,label,label_mime,label_sha256,manufacturer,model,description,status)
+                VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                (key,"","other","Awaiting analysis","",site_id,site["name"],room,source,datetime.now(timezone.utc).isoformat(),
+                 operator,"",*overview,*label,"","","","processing"))
+        return jsonify(id=key,status="processing"),201
+
+    def process_next():
+        now = datetime.now(timezone.utc)
+        cutoff = (now - timedelta(minutes=5)).isoformat()
+        claim = secrets.token_hex(16)
+        with registry.connect() as conn:
+            registry.lock(conn)
+            row = conn.execute("""SELECT id,overview,overview_mime,label,label_mime FROM observations
+                WHERE status='processing' AND (job_started='' OR job_started<?) ORDER BY recorded_at LIMIT 1""",(cutoff,)).fetchone()
+            if not row:
+                return False
+            conn.execute("UPDATE observations SET job_claim=?,job_started=? WHERE id=?",(claim,now.isoformat(),row["id"]))
+        try:
+            result = analyze_images((row["overview"],row["overview_mime"]), (row["label"],row["label_mime"]))
+            detection = result["detection"] or {}
+            ocr = result["ocr"] or {}
+            candidates = detection.get("detections",[])
+            metadata = ocr.get("metadata",{})
+            kind = candidates[0]["kind"] if len(candidates)==1 else "other"
+            name = kind.replace("_"," ").replace("-"," ") if len(candidates)==1 else ""
+            serials = ocr.get("serial_candidates",[])
+            raw = ocr.get("ocr_text","")[:10000]
+            status = "pending" if name or raw else "failed"
+            error = "" if status=="pending" else "No supported object or readable label"
+            with registry.connect() as conn:
+                conn.execute("""UPDATE observations SET asset_id=?,kind=?,name=?,serial_number=?,manufacturer=?,model=?,description=?,
+                    ocr_text=?,status=?,job_error=? WHERE id=? AND job_claim=? AND status='processing'""",
+                    (metadata.get("asset_id",""),kind,name,serials[0] if len(serials)==1 else "",
+                     metadata.get("manufacturer",""),metadata.get("model",""),metadata.get("description",""),
+                     raw,status,error,row["id"],claim))
+        except Exception:
+            # Store a bounded, non-sensitive message and keep original evidence for review.
+            with registry.connect() as conn:
+                conn.execute("UPDATE observations SET status='failed',job_error=? WHERE id=? AND job_claim=?",
+                             ("Analysis failed; review photographs or retry",row["id"],claim))
+        return True
+
+    app.extensions["inventory_job_tick"] = process_next
+    if start_worker:
+        def worker():
+            while True:
+                try:
+                    if not process_next():
+                        time.sleep(.5)
+                except Exception:
+                    time.sleep(2)
+        threading.Thread(target=worker,daemon=True,name="inventory-analysis").start()
+
+    @app.post("/api/capture/analyze")
+    def analyze_pair():
+        overview = read_photo(request.files.get("overview"))
+        label = read_photo(request.files.get("label"))
+        if overview[2] == label[2]:
+            raise InputError("Take two different photos")
+        result = analyze_images(overview, label, request.form.get("lang", "eng"),
+                                registry.list() if not g.get("identity") or allowed(g.identity, {"viewer", "auditor"}) else [])
         return jsonify(result)
 
     @app.post("/api/capture")
@@ -224,17 +306,41 @@ def register_capture(app, registry, *, sites, kinds, validate_asset, engine, has
         limited = identity and not allowed(identity, {"viewer", "auditor"})
         with registry.connect() as conn:
             query = """SELECT id,asset_id,kind,name,serial_number,site_id,site_name,room,
-                    source,recorded_at,operator,ocr_text,overview_sha256,label_sha256,manufacturer,model,description,status,resolved_by,resolved_at FROM observations"""
+                    source,recorded_at,operator,ocr_text,overview_sha256,label_sha256,manufacturer,model,description,status,resolved_by,resolved_at,job_error,job_claim FROM observations"""
             args = (identity["id"],) if limited else ()
             rows = conn.execute(query + (" WHERE operator=?" if limited else "") +
                                 " ORDER BY recorded_at DESC, id DESC", args)
-            return jsonify([dict(row) for row in rows])
+            values=[]
+            for row in rows:
+                value=dict(row)
+                queued=bool(value.pop("job_claim"))
+                value["can_resolve"] = (not identity or allowed(identity, {"auditor"}) or
+                    (queued and value["operator"]==identity["id"]))
+                values.append(value)
+            return jsonify(values)
+
+    @app.post("/api/capture/<key>/retry")
+    def retry_capture(key):
+        identity = g.get("identity")
+        if not re.fullmatch(r"[a-f0-9]{32}", key):
+            abort(404)
+        with registry.connect() as conn:
+            registry.lock(conn)
+            row = conn.execute("SELECT operator,status,job_claim FROM observations WHERE id=?", (key,)).fetchone()
+            if not row:
+                abort(404)
+            if identity and not allowed(identity, {"auditor"}) and row["operator"] != identity["id"]:
+                abort(403)
+            if row["status"] != "failed" or not row["job_claim"]:
+                return jsonify(error="Only failed recognition jobs can be retried"),409
+            if conn.execute("SELECT COUNT(*) AS n FROM observations WHERE status='processing' AND operator=?", (row["operator"],)).fetchone()["n"] >= 100:
+                return jsonify(error="Queue is full; wait for processing"),429
+            conn.execute("UPDATE observations SET status='processing',job_started='',job_claim='',job_error='' WHERE id=?", (key,))
+        return jsonify(status="processing")
 
     @app.post("/api/capture/<key>/resolve")
     def resolve_capture(key):
         identity = g.get("identity")
-        if identity and not allowed(identity, {"auditor"}):
-            abort(403)
         if not re.fullmatch(r"[a-f0-9]{32}", key):
             abort(404)
         data = request.get_json()
@@ -242,10 +348,13 @@ def register_capture(app, registry, *, sites, kinds, validate_asset, engine, has
             raise InputError("Expected reviewed asset identity")
         with registry.connect() as conn:
             registry.lock(conn)
-            row = conn.execute("SELECT id,asset_id,name,kind,serial_number,manufacturer,model,description,site_name,room,status FROM observations WHERE id=?", (key,)).fetchone()
+            row = conn.execute("SELECT id,asset_id,name,kind,serial_number,manufacturer,model,description,site_name,room,status,operator,job_claim FROM observations WHERE id=?", (key,)).fetchone()
             if not row:
                 abort(404)
-            if row["status"] != "pending":
+            reviewer = not identity or allowed(identity, {"auditor"})
+            if not reviewer and (row["operator"] != identity["id"] or not row["job_claim"]):
+                abort(403)
+            if row["status"] not in ("pending","failed"):
                 return jsonify(error="Observation already reviewed"), 409
             asset = validate_asset(dict(asset_id=data.get("asset_id", ""), name=data.get("name", ""),
                 kind=data.get("kind", row["kind"]), serial_number=data.get("serial_number", row["serial_number"]),
@@ -254,6 +363,8 @@ def register_capture(app, registry, *, sites, kinds, validate_asset, engine, has
                 location=row["site_name"] + (f" / {row['room']}" if row["room"] else "")))
             existing = conn.execute("SELECT * FROM assets WHERE lower(asset_id)=lower(?)", (asset["asset_id"],)).fetchone()
             if existing:
+                if not reviewer:
+                    return jsonify(error="Existing ID: auditor must review this match"), 409
                 if data.get("confirm_existing") is not True:
                     return jsonify(error="Existing ID: explicitly confirm the match"), 409
                 asset["asset_id"] = existing["asset_id"]
