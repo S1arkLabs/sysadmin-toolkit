@@ -27,7 +27,7 @@
     <main>
       <section id="overview" class="overview">
         <div><h1>Equipment inventory</h1><p>Identify equipment from a photo, review the results and maintain your local registry.</p></div>
-        <div class="actions"><a class="secondary" href="/capture">{{ "Mobile capture" if can_capture else "Observation history" }}</a><button id="new-asset" class="primary" {% if not can_edit %}hidden disabled{% endif %}>+ Add equipment</button></div>
+        <div class="actions"><a class="secondary" href="/capture">{{ "Mobile capture" if can_capture else "Observation history" }}</a>{% if can_edit %}<a class="secondary" href="/campaigns">Campaigns</a>{% endif %}<button id="new-asset" class="primary" {% if not can_edit %}hidden disabled{% endif %}>+ Add equipment</button></div>
       </section>
       <div class="stats" aria-label="Inventory totals">
         <article><span>Total assets</span><strong id="total-count">—</strong><small>Confirmed records</small></article>
@@ -63,7 +63,7 @@
         <div class="panel-header registry-header"><div><h2>Equipment registry</h2><p>Confirmed records stored on this computer.</p></div><div class="actions"><a href="/api/export.csv" class="secondary">CSV</a><a href="/api/export.xlsx" class="secondary">Export Excel</a></div></div>
         <div id="registry-status" role="status" class="status"></div>
         <div class="table-toolbar"><label class="sr-only" for="search">Search equipment</label><input id="search" type="search" placeholder="Search ID, name, location or serial…"><label class="sr-only" for="kind-filter">Filter by equipment type</label><select id="kind-filter"><option value="">All types</option>{% for kind in kinds %}<option value="{{ kind }}">{{ kind.replace('_',' ').replace('-',' ') }}</option>{% endfor %}</select><span id="filtered-count"></span></div>
-        <div class="table-wrapper"><table><thead><tr><th>Asset ID</th><th>Type</th><th>Name</th><th>Location</th><th>Address</th><th>Serial</th><th>Manufacturer</th><th>Model</th><th>Description</th><th><span class="sr-only">Action</span></th></tr></thead><tbody id="registry-body"></tbody></table></div>
+        <div class="table-wrapper"><table><thead><tr><th>Asset ID</th><th>Type</th><th>Name</th><th>Location</th><th>Address</th><th>Serial</th><th>Manufacturer</th><th>Model</th><th>Description</th><th>Property category</th><th>Quantity</th><th>Usage</th><th>Condition</th><th><span class="sr-only">Action</span></th></tr></thead><tbody id="registry-body"></tbody></table></div>
       </section>
     </main>
   </div>
@@ -80,7 +80,7 @@
         <label class="full">Serial number<input name="serial_number" maxlength="250"></label>
         <label>Manufacturer<input name="manufacturer" maxlength="250"></label>
         <label>Model<input name="model" maxlength="250"></label>
-        <label class="full">Description<textarea name="description" maxlength="2000" rows="3"></textarea></label>
+        <label>Property category<input name="property_category" maxlength="64"></label><label>Quantity<input name="quantity" type="number" min="1" max="999999" value="1"></label><label>Usage<select name="usage"><option value="">Not recorded</option><option value="used">In use</option><option value="unused">Not in use</option></select></label><label>Condition<select name="condition"><option value="">Not recorded</option><option value="working">Working</option><option value="broken">Not working</option><option value="unknown">Uncertain</option></select></label><label class="full">Description<textarea name="description" maxlength="2000" rows="3"></textarea></label>
       </div>
       <div class="dialog-actions"><button type="button" id="cancel-dialog" class="secondary">Cancel</button><button type="submit" class="primary">Save equipment</button></div>
     </form>

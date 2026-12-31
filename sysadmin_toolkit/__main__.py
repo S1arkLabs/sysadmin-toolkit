@@ -52,6 +52,8 @@ def main(argv=None):
     web.add_argument("--model", type=Path, help="Pinned YOLOX-Tiny model for optional detection")
     web.add_argument("--postgres", action="store_true", help="Use PostgreSQL via SYSADMIN_DATABASE_URL")
     web.add_argument("--auth-config", type=Path, help="Local authentication configuration JSON")
+    web.add_argument("--ocr-lang", default="eng", help="Installed Tesseract languages, e.g. eng+rus")
+    web.add_argument("--categories", type=Path, help="Local optional property categories JSON")
     web.add_argument("--sites", type=Path, help="Local JSON site geofences")
     web.add_argument("--model-manifest", type=Path, help="Verified custom model manifest")
     web.add_argument("--port", type=int, default=8765)
@@ -69,7 +71,7 @@ def main(argv=None):
             dsn = os.getenv("SYSADMIN_DATABASE_URL") if args.postgres else None
             if args.postgres and not dsn:
                 raise InputError("Set SYSADMIN_DATABASE_URL for PostgreSQL")
-            run_web(args.database, args.model, port=args.port, import_csv=args.import_csv, sites=args.sites, auth_config=args.auth_config, postgres_dsn=dsn, model_manifest=args.model_manifest)
+            run_web(args.database, args.model, port=args.port, import_csv=args.import_csv, sites=args.sites, auth_config=args.auth_config, postgres_dsn=dsn, model_manifest=args.model_manifest,categories=args.categories,ocr_lang=args.ocr_lang)
             return 0
         if args.command == "ad-plan":
             policy, pattern = load_policy(args.policy)

@@ -26,6 +26,8 @@ services:
       INVENTORY_HOST: ${INVENTORY_HOST:?Set INVENTORY_HOST}
       INVENTORY_AUTH_CONFIG: /config/auth.json
       INVENTORY_SITES_CONFIG: /config/sites.json
+      INVENTORY_OCR_LANG: ${INVENTORY_OCR_LANG:-eng}
+      INVENTORY_CATEGORIES_CONFIG: ${INVENTORY_CATEGORIES_CONFIG:-}
       INVENTORY_SESSION_SECRET_FILE: /run/secrets/session_secret
       INVENTORY_DB_PASSWORD_FILE: /run/secrets/inventory_db_password
       INVENTORY_MODEL: ${INVENTORY_MODEL:-}

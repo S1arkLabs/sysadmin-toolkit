@@ -17,6 +17,8 @@ from .core import InputError
 from . import __version__
 from .auth import allowed
 
+EMPTY_PHOTO = (b"", "", "")
+CAPTURE_MODES = {"legacy", "it", "ordinary", "bulk"}
 PHOTO_LIMIT = 20 * 1024 * 1024
 FORMATS = {"JPEG": "image/jpeg", "PNG": "image/png", "WEBP": "image/webp"}
 
@@ -104,10 +106,69 @@ def read_photo(upload):
     return data, mime, hashlib.sha256(data).hexdigest()
 
 
-def register_capture(app, registry, *, sites, kinds, validate_asset, engine, has_ocr, start_worker=False):
-    from .vision import recognize, match_photo, extract_label_fields
+def load_categories(path=None):
+    """Optional organization-specific categories inherit the ordinary photo policy."""
+    result={"ordinary":"Ordinary property"}
+    if path:
+        try:
+            values=json.loads(Path(path).read_text(encoding="utf-8"))
+        except (OSError,ValueError) as exc:
+            raise InputError("Cannot read property category configuration") from exc
+        if not isinstance(values,dict) or len(values)>100:
+            raise InputError("Expected up to 100 property categories")
+        for key,label in values.items():
+            if not isinstance(key,str) or not re.fullmatch(r"[a-zA-Z0-9_-]{1,64}",key) or key in ("it","ordinary") or not text_value(label,"category label"):
+                raise InputError("Invalid or reserved property category")
+            result[key]=label
+    return result
+
+
+def capture_inputs(form, files):
+    mode = form.get("capture_mode", "legacy")
+    if mode not in CAPTURE_MODES:
+        raise InputError("Invalid capture mode")
+    overview = read_photo(files.get("overview")) if files.get("overview") else EMPTY_PHOTO
+    label = read_photo(files.get("label")) if files.get("label") else EMPTY_PHOTO
+    extra = read_photo(files.get("extra")) if files.get("extra") else EMPTY_PHOTO
+    if mode == "it":
+        if not label[0] or overview[0] or extra[0]:
+            raise InputError("IT capture requires exactly one label photo")
+    elif not overview[0] or (not label[0] and (mode in ("legacy","bulk") or form.get("no_label") != "true")):
+        raise InputError("Photograph overview and label, or explicitly mark missing label")
+    hashes = [p[2] for p in (overview, label, extra) if p[0]]
+    if len(hashes) != len(set(hashes)):
+        raise InputError("Take different photos")
+    return mode, overview, label, extra
+
+
+def capture_state(mode, values, *, allow_incomplete=False, categories=None):
+    usage = values.get("usage", "")
+    condition = values.get("condition", "unknown")
+    quantity = values.get("quantity", "1")
+    if mode == "it":
+        if usage not in (("used", "unused", "") if allow_incomplete else ("used", "unused")) or condition not in ("working","broken","unknown"):
+            raise InputError("Choose usage and condition")
+        return {"property_category":"it", "quantity":"1","usage":usage,"condition":condition}
+    if mode == "bulk":
+        if not isinstance(quantity,str) or not re.fullmatch(r"[1-9][0-9]{0,5}",quantity) or int(quantity)<2:
+            raise InputError("Group quantity must be 2–999999")
+        if values.get("confirm_group") not in (True,"true"):
+            raise InputError("Confirm that all items share one inventory number")
+    else:
+        quantity = "1"
+    category=values.get("property_category") or "ordinary"
+    if mode!="legacy" and category not in (categories or {"ordinary":"Ordinary property"}):
+        raise InputError("Unknown property category")
+    return {"property_category":"" if mode=="legacy" else category,"quantity":quantity,"usage":"","condition":""}
+
+
+def register_capture(app, registry, *, sites, kinds, validate_asset, engine, has_ocr, start_worker=False, categories=None, ocr_lang="eng"):
+    from .vision import recognize, match_photo, extract_label_fields, classify_label
+    from .campaigns import register_campaigns, check_campaign
+    from .web import STATE_FIELDS
     from tempfile import TemporaryDirectory
     site_index = {site["id"]: site for site in sites}
+    category_index=load_categories(categories)
     with registry.connect() as conn:
         registry.lock(conn)
         conn.execute("""CREATE TABLE IF NOT EXISTS observations (
@@ -121,11 +182,13 @@ def register_capture(app, registry, *, sites, kinds, validate_asset, engine, has
         registry.ensure_details(conn, "observations")
         conn.execute("CREATE INDEX IF NOT EXISTS observation_asset ON observations(lower(asset_id))")
 
+    register_campaigns(app,registry,site_index)
+
     @app.get("/capture")
     def capture_page():
         session.setdefault("csrf", secrets.token_hex(32))
         return render_template("capture.html", csrf=session["csrf"], version=__version__,
-                               sites=sites, kinds=kinds, detector=engine is not None, ocr=has_ocr, identity=g.get("identity"),
+                               sites=sites, categories=category_index, kinds=kinds, detector=engine is not None, ocr=has_ocr, identity=g.get("identity"),
                                can_capture=not g.get("identity") or allowed(g.identity, {"collector", "auditor"}),
                                can_review=not g.get("identity") or allowed(g.identity, {"auditor"}))
 
@@ -137,32 +200,33 @@ def register_capture(app, registry, *, sites, kinds, validate_asset, engine, has
         key = locate(sites, data.get("latitude"), data.get("longitude"), data.get("accuracy"))
         return jsonify(site_id=key, source="gps" if key else "manual")
 
-    def analyze_images(overview, label, lang="eng", inventory=()):
+    def analyze_images(overview, label, lang=None, inventory=()):
         suffix = {v: "." + k.lower().replace("jpeg", "jpg") for k, v in FORMATS.items()}
         result = {"detection": None, "ocr": None, "review_required": True}
         with TemporaryDirectory(prefix="s1ark-capture-") as directory:
             for name, photo in (("overview", overview), ("label", label)):
+                if not photo[0]:
+                    continue
                 path = Path(directory) / (name + suffix[photo[1]])
                 path.write_bytes(photo[0])
                 if name == "overview" and engine:
                     result["detection"] = engine.detect(path, min_confidence=0.5)
                     result["detection"].pop("image", None)
                 elif name == "label" and has_ocr:
-                    words = recognize(path, lang=lang)
+                    words = recognize(path, lang=lang or ocr_lang)
                     result["ocr"] = match_photo(words, inventory)
                     result["ocr"]["metadata"] = extract_label_fields(words)
+                    result["ocr"]["label_kind"] = classify_label(words)
         return result
 
     @app.post("/api/capture/queue")
     def queue_capture():
-        overview = read_photo(request.files.get("overview"))
-        label = read_photo(request.files.get("label"))
-        if overview[2] == label[2]:
-            raise InputError("Take two different photos")
+        mode, overview, label, extra = capture_inputs(request.form, request.files)
         site_id = request.form.get("site_id", "")
         if site_id not in site_index:
             raise InputError("Confirm a branch")
         site = site_index[site_id]
+        campaign = request.form.get("campaign_id", "")
         room = text_value(request.form.get("room", ""), "room")
         source = "manual"
         if request.form.get("source") == "gps":
@@ -171,9 +235,11 @@ def register_capture(app, registry, *, sites, kinds, validate_asset, engine, has
             source = "gps"
         identity = g.get("identity")
         operator = identity["id"] if identity else "local-demo"
+        state = capture_state(mode,request.form,allow_incomplete=True,categories=category_index)
         key = secrets.token_hex(16)
         with registry.connect() as conn:
             registry.lock(conn)
+            check_campaign(conn,campaign,site_id,operator)
             if conn.execute("SELECT COUNT(*) AS n FROM observations WHERE status='processing' AND operator=?", (operator,)).fetchone()["n"] >= 100:
                 return jsonify(error="Queue is full; wait for processing"), 429
             conn.execute("""INSERT INTO observations (id,asset_id,kind,name,serial_number,site_id,site_name,room,source,recorded_at,operator,ocr_text,
@@ -181,6 +247,8 @@ def register_capture(app, registry, *, sites, kinds, validate_asset, engine, has
                 VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
                 (key,"","other","Awaiting analysis","",site_id,site["name"],room,source,datetime.now(timezone.utc).isoformat(),
                  operator,"",*overview,*label,"","","","processing"))
+            conn.execute("UPDATE observations SET capture_mode=?,property_category=?,quantity=?,usage=?,condition=?,campaign_id=?,extra=?,extra_mime=?,extra_sha256=? WHERE id=?",
+                         (mode,*state.values(),campaign,*extra,key))
         return jsonify(id=key,status="processing"),201
 
     def process_next():
@@ -200,8 +268,8 @@ def register_capture(app, registry, *, sites, kinds, validate_asset, engine, has
             ocr = result["ocr"] or {}
             candidates = detection.get("detections",[])
             metadata = ocr.get("metadata",{})
-            kind = candidates[0]["kind"] if len(candidates)==1 else "other"
-            name = kind.replace("_"," ").replace("-"," ") if len(candidates)==1 else ""
+            kind = candidates[0]["kind"] if len(candidates)==1 else (ocr.get("label_kind") or "other")
+            name = kind.replace("_"," ").replace("-"," ") if kind!="other" else ""
             serials = ocr.get("serial_candidates",[])
             raw = ocr.get("ocr_text","")[:10000]
             status = "pending" if name or raw else "failed"
@@ -232,24 +300,19 @@ def register_capture(app, registry, *, sites, kinds, validate_asset, engine, has
 
     @app.post("/api/capture/analyze")
     def analyze_pair():
-        overview = read_photo(request.files.get("overview"))
-        label = read_photo(request.files.get("label"))
-        if overview[2] == label[2]:
-            raise InputError("Take two different photos")
-        result = analyze_images(overview, label, request.form.get("lang", "eng"),
+        mode, overview, label, extra = capture_inputs(request.form, request.files)
+        result = analyze_images(overview, label, request.form.get("lang", ocr_lang),
                                 registry.list() if not g.get("identity") or allowed(g.identity, {"viewer", "auditor"}) else [])
         return jsonify(result)
 
     @app.post("/api/capture")
     def save_capture():
-        overview = read_photo(request.files.get("overview"))
-        label = read_photo(request.files.get("label"))
-        if overview[2] == label[2]:
-            raise InputError("Take two different photos")
+        mode, overview, label, extra = capture_inputs(request.form, request.files)
         site_id = request.form.get("site_id", "")
         if site_id not in site_index:
             raise InputError("Confirm a branch")
         site = site_index[site_id]
+        campaign = request.form.get("campaign_id", "")
         room = text_value(request.form.get("room", ""), "room")
         source = "manual"
         if request.form.get("source") == "gps":
@@ -258,18 +321,19 @@ def register_capture(app, registry, *, sites, kinds, validate_asset, engine, has
                 source = "gps"
             else:
                 raise InputError("GPS does not confidently match this branch; select it manually")
+        state = capture_state(mode,request.form,categories=category_index)
         raw_ocr = request.form.get("ocr_text", "")
         if len(raw_ocr) > 10000:
             raise InputError("OCR result exceeds 10000 characters")
         raw_id = request.form.get("asset_id", "").strip()
         raw_name = request.form.get("name", "").strip()
-        pending = not raw_id or not raw_name
+        pending = not raw_id or not raw_name or bool(campaign)
         asset = validate_asset(dict(asset_id=raw_id or "PENDING", name=raw_name or "Unidentified item",
                                     kind=request.form.get("kind", "other"),
                                     location=site["name"] + (f" / {room}" if room else ""),
                                     address="", serial_number=request.form.get("serial_number", ""),
                                     manufacturer=request.form.get("manufacturer", ""), model=request.form.get("model", ""),
-                                    description=request.form.get("description", "")))
+                                    description=request.form.get("description", ""), site_id=site_id, **state))
         if not raw_id: asset["asset_id"] = ""
         key = secrets.token_hex(16)
         recorded_at = datetime.now(timezone.utc).isoformat()
@@ -277,8 +341,9 @@ def register_capture(app, registry, *, sites, kinds, validate_asset, engine, has
         operator = identity["id"] if identity else "local-demo"  # Never trust submitted identity.
         with registry.connect() as conn:
             registry.lock(conn)
+            check_campaign(conn,campaign,site_id,operator)
             existing = conn.execute("SELECT * FROM assets WHERE lower(asset_id)=lower(?)", (asset["asset_id"],)).fetchone()
-            if existing and request.form.get("confirm_existing") != "true":
+            if existing and (request.form.get("confirm_existing") != "true" or (identity and not allowed(identity, {"auditor"}))):
                 if request.form.get("defer_duplicates") == "true":
                     pending = True
                 else:
@@ -289,8 +354,10 @@ def register_capture(app, registry, *, sites, kinds, validate_asset, engine, has
                 for field in ("manufacturer", "model", "description"):
                     if not asset[field]:
                         asset[field] = existing[field]
-                conn.execute("UPDATE assets SET kind=?, name=?, location=?, serial_number=?,manufacturer=?,model=?,description=? WHERE lower(asset_id)=lower(?)",
-                             tuple(asset[field] for field in ("kind","name","location","serial_number","manufacturer","model","description","asset_id")))
+                if mode=="legacy":
+                    for field in state: asset[field]=existing[field]
+                fields=("kind","name","location","serial_number","manufacturer","model","description",*STATE_FIELDS)
+                conn.execute("UPDATE assets SET "+",".join(f+"=?" for f in fields)+" WHERE lower(asset_id)=lower(?)",tuple(asset[f] for f in fields)+(asset["asset_id"],))
             elif not pending:
                 registry._insert(conn, asset)
             status = "pending" if pending else "confirmed"
@@ -298,6 +365,8 @@ def register_capture(app, registry, *, sites, kinds, validate_asset, engine, has
                          (key, asset["asset_id"], asset["kind"], asset["name"], asset["serial_number"],
                           site_id, site["name"], room, source, recorded_at, operator, raw_ocr,
                           *overview, *label, asset["manufacturer"], asset["model"], asset["description"], status))
+            conn.execute("UPDATE observations SET capture_mode=?,property_category=?,quantity=?,usage=?,condition=?,campaign_id=?,extra=?,extra_mime=?,extra_sha256=? WHERE id=?",
+                         (mode,*state.values(),campaign,*extra,key))
         return jsonify(id=key, asset_id=asset["asset_id"], recorded_at=recorded_at, status=status), 201
 
     @app.get("/api/capture")
@@ -306,7 +375,7 @@ def register_capture(app, registry, *, sites, kinds, validate_asset, engine, has
         limited = identity and not allowed(identity, {"viewer", "auditor"})
         with registry.connect() as conn:
             query = """SELECT id,asset_id,kind,name,serial_number,site_id,site_name,room,
-                    source,recorded_at,operator,ocr_text,overview_sha256,label_sha256,manufacturer,model,description,status,resolved_by,resolved_at,job_error,job_claim FROM observations"""
+                    source,recorded_at,operator,ocr_text,overview_sha256,label_sha256,manufacturer,model,description,status,resolved_by,resolved_at,job_error,job_claim,capture_mode,property_category,quantity,usage,condition,campaign_id,extra_sha256 FROM observations"""
             args = (identity["id"],) if limited else ()
             rows = conn.execute(query + (" WHERE operator=?" if limited else "") +
                                 " ORDER BY recorded_at DESC, id DESC", args)
@@ -338,6 +407,25 @@ def register_capture(app, registry, *, sites, kinds, validate_asset, engine, has
             conn.execute("UPDATE observations SET status='processing',job_started='',job_claim='',job_error='' WHERE id=?", (key,))
         return jsonify(status="processing")
 
+    @app.post("/api/capture/<key>/state")
+    def update_state(key):
+        data=request.get_json()
+        if not isinstance(data,dict):
+            raise InputError("Expected usage and condition")
+        identity=g.get("identity")
+        with registry.connect() as conn:
+            registry.lock(conn)
+            row=conn.execute("SELECT * FROM observations WHERE id=?",(key,)).fetchone()
+            if not row:
+                abort(404)
+            if identity and row["operator"]!=identity["id"] and not allowed(identity,{"auditor"}):
+                abort(403)
+            if row["capture_mode"]!="it" or row["status"]=="confirmed":
+                return jsonify(error="Only unconfirmed IT observations can be edited"),409
+            state=capture_state("it",data)
+            conn.execute("UPDATE observations SET usage=?,condition=? WHERE id=?",(state["usage"],state["condition"],key))
+        return jsonify(status="saved")
+
     @app.post("/api/capture/<key>/resolve")
     def resolve_capture(key):
         identity = g.get("identity")
@@ -348,7 +436,7 @@ def register_capture(app, registry, *, sites, kinds, validate_asset, engine, has
             raise InputError("Expected reviewed asset identity")
         with registry.connect() as conn:
             registry.lock(conn)
-            row = conn.execute("SELECT id,asset_id,name,kind,serial_number,manufacturer,model,description,site_name,room,status,operator,job_claim FROM observations WHERE id=?", (key,)).fetchone()
+            row = conn.execute("SELECT * FROM observations WHERE id=?", (key,)).fetchone()
             if not row:
                 abort(404)
             reviewer = not identity or allowed(identity, {"auditor"})
@@ -356,11 +444,20 @@ def register_capture(app, registry, *, sites, kinds, validate_asset, engine, has
                 abort(403)
             if row["status"] not in ("pending","failed"):
                 return jsonify(error="Observation already reviewed"), 409
-            asset = validate_asset(dict(asset_id=data.get("asset_id", ""), name=data.get("name", ""),
+            check_campaign(conn,row["campaign_id"],row["site_id"],row["operator"],reviewing=True)
+            mode=row["capture_mode"]
+            values={k:data.get(k,row[k]) for k in ("usage","condition","quantity","property_category")}
+            values["confirm_group"]=data.get("confirm_group",False)
+            values["property_category"]=row["property_category"]
+            state=capture_state(mode,values,categories={**category_index,row["property_category"]:"Previously recorded"})
+            asset_id=data.get("asset_id","")
+            if not asset_id and data.get("unlabeled") is True and mode in ("it","ordinary"):
+                asset_id="TEMP-"+key.upper()
+            asset = validate_asset(dict(asset_id=asset_id, name=data.get("name", ""),
                 kind=data.get("kind", row["kind"]), serial_number=data.get("serial_number", row["serial_number"]),
                 manufacturer=data.get("manufacturer", row["manufacturer"]), model=data.get("model", row["model"]),
                 description=data.get("description", row["description"]), address="",
-                location=row["site_name"] + (f" / {row['room']}" if row["room"] else "")))
+                location=row["site_name"] + (f" / {row['room']}" if row["room"] else ""),site_id=row["site_id"],**state))
             existing = conn.execute("SELECT * FROM assets WHERE lower(asset_id)=lower(?)", (asset["asset_id"],)).fetchone()
             if existing:
                 if not reviewer:
@@ -370,20 +467,22 @@ def register_capture(app, registry, *, sites, kinds, validate_asset, engine, has
                 asset["asset_id"] = existing["asset_id"]
                 for field in ("manufacturer","model","description","serial_number"):
                     if not asset[field]: asset[field]=existing[field]
-                fields = ("kind","name","location","serial_number","manufacturer","model","description")
+                if mode=="legacy":
+                    for field in state: asset[field]=existing[field]
+                fields = ("kind","name","location","serial_number","manufacturer","model","description",*STATE_FIELDS)
                 conn.execute("UPDATE assets SET " + ",".join(k+"=?" for k in fields) +
                              " WHERE lower(asset_id)=lower(?)", tuple(asset[k] for k in fields)+(asset["asset_id"],))
             else:
                 registry._insert(conn, asset)
             conn.execute("""UPDATE observations SET asset_id=?,name=?,kind=?,serial_number=?,manufacturer=?,model=?,description=?,
-                         status='confirmed',resolved_at=?,resolved_by=? WHERE id=?""",
+                         status='confirmed',resolved_at=?,resolved_by=?,property_category=?,quantity=?,usage=?,condition=? WHERE id=?""",
                          tuple(asset[k] for k in ("asset_id","name","kind","serial_number","manufacturer","model","description"))+
-                         (datetime.now(timezone.utc).isoformat(),identity["id"] if identity else "local-demo",key))
+                         (datetime.now(timezone.utc).isoformat(),identity["id"] if identity else "local-demo",*state.values(),key))
         return jsonify(status="confirmed",asset_id=asset["asset_id"])
 
     @app.get("/api/capture/<key>/<role>")
     def evidence(key, role):
-        if role not in ("overview", "label") or not re.fullmatch(r"[a-f0-9]{32}", key):
+        if role not in ("overview", "label", "extra") or not re.fullmatch(r"[a-f0-9]{32}", key):
             abort(404)
         identity = g.get("identity")
         limited = identity and not allowed(identity, {"viewer", "auditor"})
@@ -391,6 +490,6 @@ def register_capture(app, registry, *, sites, kinds, validate_asset, engine, has
             args = (key, identity["id"]) if limited else (key,)
             row = conn.execute(f"SELECT {role}, {role}_mime FROM observations WHERE id=?" +
                                (" AND operator=?" if limited else ""), args).fetchone()
-        if row is None:
+        if row is None or not row[role]:
             abort(404)
         return send_file(io.BytesIO(row[role]), mimetype=row[role+"_mime"], download_name=role)

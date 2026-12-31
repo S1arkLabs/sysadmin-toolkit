@@ -51,7 +51,7 @@ class WebTests(unittest.TestCase):
 
     def test_create_and_list(self):
         self.assertEqual(self.add().status_code, 201)
-        self.assertEqual(self.client.get("/api/assets").json, [record()])
+        self.assertEqual(self.client.get("/api/assets").json, [{**record(),**{"property_category":"","quantity":"1","usage":"","condition":"","site_id":""}}])
 
     def test_duplicate_case_insensitive(self):
         self.add()
@@ -75,7 +75,7 @@ class WebTests(unittest.TestCase):
         from sysadmin_toolkit.web import create_app
         self.add()
         new = create_app(self.db).test_client()
-        self.assertEqual(new.get("/api/assets").json, [record()])
+        self.assertEqual(new.get("/api/assets").json, [{**record(),**{"property_category":"","quantity":"1","usage":"","condition":"","site_id":""}}])
 
     def test_invalid_type(self):
         self.assertEqual(self.add(dict(record(), kind="unknown")).status_code, 400)
