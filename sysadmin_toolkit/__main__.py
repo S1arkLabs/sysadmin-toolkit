@@ -49,6 +49,8 @@ def main(argv=None):
     web = commands.add_parser("web", help="Run the local inventory web dashboard")
     web.add_argument("--database", type=Path, default=Path("private/inventory.sqlite3"))
     web.add_argument("--model", type=Path, help="Pinned YOLOX-Tiny model for optional detection")
+    web.add_argument("--postgres", action="store_true", help="Use PostgreSQL via SYSADMIN_DATABASE_URL")
+    web.add_argument("--auth-config", type=Path, help="Local authentication configuration JSON")
     web.add_argument("--sites", type=Path, help="Local JSON site geofences")
     web.add_argument("--port", type=int, default=8765)
     web.add_argument("--import-csv", type=Path, help="Seed an empty registry from CSV")
@@ -61,7 +63,11 @@ def main(argv=None):
                 from .web import run_web
             except ImportError as exc:
                 raise InputError("Install web dependencies with: python -m pip install '.[web]'") from exc
-            run_web(args.database, args.model, port=args.port, import_csv=args.import_csv, sites=args.sites)
+            import os
+            dsn = os.getenv("SYSADMIN_DATABASE_URL") if args.postgres else None
+            if args.postgres and not dsn:
+                raise InputError("Set SYSADMIN_DATABASE_URL for PostgreSQL")
+            run_web(args.database, args.model, port=args.port, import_csv=args.import_csv, sites=args.sites, auth_config=args.auth_config, postgres_dsn=dsn)
             return 0
         if args.command == "ad-plan":
             policy, pattern = load_policy(args.policy)

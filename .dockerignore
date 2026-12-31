@@ -1,0 +1,12 @@
+.git
+private
+models
+reports
+local
+.venv
+__pycache__
+*.pyc
+build
+dist
+*.egg-info
+.env

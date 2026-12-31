@@ -7,18 +7,19 @@
   <title>Inventory AI · S1arkLabs</title>
   <link rel="stylesheet" href="{{ url_for('static', filename='inventory.css') }}">
   <script defer src="{{ url_for('static', filename='inventory.js') }}"></script>
+  {% if identity %}<script defer src="{{ url_for('static', filename='session.js') }}"></script>{% endif %}
 </head>
-<body>
+<body data-can-edit="{{ 'true' if can_edit else 'false' }}">
   <header class="topbar">
     <a class="brand" href="/" aria-label="Inventory AI home"><span class="brand-mark">S1</span><span>S1arkLabs <small>Inventory AI</small></span></a>
-    <div class="topbar-right"><span class="local-status"><i></i>Local workspace</span><span class="version">v{{ version }}</span></div>
+    <div class="topbar-right"><span class="local-status"><i></i>Local workspace</span><span class="version">v{{ version }}</span>{% if identity %}<span>{{ identity.display_name }}</span><button class="secondary" id="logout" type="button">Sign out</button>{% endif %}</div>
   </header>
   <div class="shell">
     <aside class="sidebar">
       <nav aria-label="Workspace">
-        <a class="nav-link" href="/capture">Mobile capture</a>
+        <a class="nav-link" href="/capture">{{ "Mobile capture" if can_capture else "Observation history" }}</a>
         <a class="nav-link" href="#overview">Overview</a>
-        <a class="nav-link" href="#scan">Photo analysis</a>
+        {% if can_edit %}<a class="nav-link" href="#scan">Photo analysis</a>{% endif %}
         <a class="nav-link" href="#registry">Equipment registry</a>
       </nav>
       <div class="side-bottom"><span>VISION ENGINES</span><div><i class="indicator {{ 'on' if detector else '' }}"></i>YOLOX-Tiny <small>{{ 'Ready' if detector else 'Not configured' }}</small></div><div><i class="indicator {{ 'on' if ocr else '' }}"></i>Tesseract OCR <small>{{ 'Ready' if ocr else 'Not installed' }}</small></div></div>
@@ -26,14 +27,14 @@
     <main>
       <section id="overview" class="overview">
         <div><h1>Equipment inventory</h1><p>Identify equipment from a photo, review the results and maintain your local registry.</p></div>
-        <div class="actions"><a class="secondary" href="/capture">Mobile capture</a><button id="new-asset" class="primary">+ Add equipment</button></div>
+        <div class="actions"><a class="secondary" href="/capture">{{ "Mobile capture" if can_capture else "Observation history" }}</a><button id="new-asset" class="primary" {% if not can_edit %}hidden disabled{% endif %}>+ Add equipment</button></div>
       </section>
       <div class="stats" aria-label="Inventory totals">
         <article><span>Total assets</span><strong id="total-count">—</strong><small>Confirmed records</small></article>
         <article><span>Equipment types</span><strong id="type-count">—</strong><small>Across the registry</small></article>
         <article><span>Locations</span><strong id="location-count">—</strong><small>Assigned locations</small></article>
       </div>
-      <section id="scan" class="panel">
+      <section id="scan" class="panel" {% if not can_edit %}hidden{% endif %}>
         <div class="panel-header"><div><h2>Photo analysis</h2><p>Detect objects and read asset labels without sending photos to a cloud service.</p></div></div>
         <div class="scan-grid">
           <div class="photo-column">

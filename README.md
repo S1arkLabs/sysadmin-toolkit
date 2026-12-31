@@ -110,3 +110,5 @@ credentials, and deployment planning for remote-management agents.
 The mobile two-photo capture development prototype is documented in
 [docs/mobile-capture.md](docs/mobile-capture.md). It is local-only and is
 not yet an authenticated corporate service.
+
+Authenticated deployment candidate: [docs/server.md](docs/server.md).

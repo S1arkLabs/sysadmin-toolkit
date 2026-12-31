@@ -8,12 +8,13 @@
   <link rel="stylesheet" href="{{ url_for('static', filename='inventory.css') }}">
   <link rel="stylesheet" href="{{ url_for('static', filename='capture.css') }}">
   <script defer src="{{ url_for('static', filename='capture.js') }}"></script>
+  {% if identity %}<script defer src="{{ url_for('static', filename='session.js') }}"></script>{% endif %}
 </head>
 <body>
-<header class="topbar"><a class="brand" href="/"><span class="brand-mark">S1</span><span>S1arkLabs <small>Inventory AI</small></span></a><span class="version">Local demo · v{{ version }}</span></header>
+<header class="topbar"><a class="brand" href="/"><span class="brand-mark">S1</span><span>S1arkLabs <small>Inventory AI</small></span></a>{% if identity %}<div class="actions"><span>{{ identity.display_name }}</span><button id="logout" type="button" class="secondary">Sign out</button></div>{% else %}<span class="version">Local demo · v{{ version }}</span>{% endif %}</header>
 <main class="capture-main">
-  <div class="overview"><div><h1>Inventory capture</h1><p>Photograph one item and its identification label.</p></div><a class="secondary" href="/">Registry</a></div>
-  <form id="capture-form" class="panel capture-form">
+  <div class="overview"><div><h1>{{ "Inventory capture" if can_capture else "Observation history" }}</h1><p>{{ "Photograph one item and its identification label." if can_capture else "Review equipment evidence." }}</p></div><a class="secondary" href="/">Registry</a></div>
+  <form id="capture-form" class="panel capture-form" {% if not can_capture %}hidden{% endif %}>
     <div class="panel-header"><div><h2>Photographs</h2><p>Both photos are kept with the completed observation.</p></div></div>
     <div class="capture-photos">
       <section class="capture-photo">
@@ -57,7 +58,7 @@
     <div class="panel-header"><div><h2>Observation history</h2><p>Original photographs and server-recorded timestamps.</p></div></div>
     <div id="history" class="capture-content" role="region" aria-label="Observation history"></div>
   </section>
-  <p class="hint">Unauthenticated local demonstration. Operator: local-demo. Not for company network deployment.</p>
+  {% if not identity %}<p class="hint">Unauthenticated local demonstration. Operator: local-demo. Not for company network deployment.</p>{% endif %}
 </main>
 <dialog id="camera-dialog">
   <div class="dialog-heading"><h2>Take photo</h2><button class="close-button" id="camera-close" type="button" aria-label="Close camera">×</button></div>

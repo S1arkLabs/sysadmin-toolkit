@@ -22,3 +22,5 @@ potential EXIF metadata) in the private SQLite database. It is not an
 authenticated employee workflow; the fixed local-demo operator is not proof of
 identity. Do not deploy on a company network before production authentication,
 authorization, HTTPS, protected storage, retention policy and security testing.
+
+The authenticated server candidate requires a private HTTPS reverse proxy and PostgreSQL. Do not expose WSGI or database ports directly. Review [server deployment](docs/server.md) and validate real AD, backup/restore, endpoint permissions, firewall and client trust in a lab before corporate use.

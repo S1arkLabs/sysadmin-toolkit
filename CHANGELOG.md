@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.6.0 (development) — authenticated server candidate
+
+- Local password hashes, revocable sessions, role scopes and LDAPS group mapping.
+- Optional PostgreSQL registry and atomic photo evidence; integration tests against PostgreSQL.
+- HTTPS reverse-proxy application factory and Compose lab configuration.
+- Live AD and Docker lab deployment still require validation.
+
 ## 0.5.0 (development) — mobile capture prototype
 
 - Two distinct photographs with browser camera and native camera/file fallback.
