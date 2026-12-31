@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.11.0 (development) — label recognition robustness
+
+- EXIF correction and bounded right-angle OCR fallback, with evidence mapped back to the upright image.
+- Explicit Service Tag, multiple MAC addresses, NAS and server label hints; manufacturer/model suggestions remain reviewable.
+- Local optional ZXing QR/barcode decoding: only exact known identities or corroborated label fields; unknown payloads retained only as counts, never opened.
+- MAC addresses in registry, observations, campaign reports and exports.
+- Disable ONNX Runtime telemetry before session construction.
+
 ## 0.10.0 (development) — capture modes and campaigns
 
 - IT single-label capture with independent usage and condition selected during recognition.

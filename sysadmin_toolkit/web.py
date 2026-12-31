@@ -15,15 +15,15 @@ from werkzeug.exceptions import HTTPException
 from . import __version__
 from .core import InputError, INVENTORY_COLUMNS, load_csv
 from .detection import EquipmentDetector
-from .vision import IMAGE_EXTENSIONS, recognize, match_photo, extract_label_fields
+from .vision import IMAGE_EXTENSIONS, recognize, match_photo, extract_label_fields, analyze_label, normalize_macs
 from .storage import StorageError, StorageIntegrityError, postgres_connection, sqlite_connection
 
-DETAIL_FIELDS = ("manufacturer", "model", "description")
+DETAIL_FIELDS = ("manufacturer", "model", "description", "mac_addresses")
 STATE_DEFAULTS = {"property_category": "", "quantity": "1", "usage": "", "condition": "", "site_id": ""}
 STATE_FIELDS = tuple(STATE_DEFAULTS)
 FIELDS = (*INVENTORY_COLUMNS, "serial_number", *DETAIL_FIELDS, *STATE_FIELDS)
 KINDS = ("computer", "laptop", "display_candidate", "monitor", "printer", "thin-client",
-         "server", "network", "cell_phone", "telephone", "keyboard", "mouse", "desk", "chair", "other")
+         "server", "nas", "network", "cell_phone", "telephone", "keyboard", "mouse", "desk", "chair", "other")
 LIMIT = 20 * 1024 * 1024
 MAX_PIXELS = 40_000_000
 
@@ -49,6 +49,7 @@ def validate_asset(payload):
         raise InputError("Invalid usage or condition")
     if result["property_category"] == "it" and result["quantity"] != "1":
         raise InputError("IT equipment is tracked individually")
+    result["mac_addresses"]=normalize_macs(result["mac_addresses"])
     if not result["name"]:
         raise InputError("Equipment name is required")
     return result
@@ -81,7 +82,7 @@ class Registry:
         fields = {**dict.fromkeys(DETAIL_FIELDS, ""), **STATE_DEFAULTS}
         if table == "observations":
             fields.pop("site_id")
-            fields.update(capture_mode="legacy", campaign_id="", extra_mime="", extra_sha256="", status="confirmed", resolved_by="", resolved_at="", job_started="", job_claim="", job_error="")
+            fields.update(barcode_summary="", capture_mode="legacy", campaign_id="", extra_mime="", extra_sha256="", status="confirmed", resolved_by="", resolved_at="", job_started="", job_claim="", job_error="")
         if table == "observations" and "extra" not in existing:
             conn.execute("ALTER TABLE observations ADD COLUMN extra BYTEA")
         for field, default in fields.items():
@@ -167,7 +168,7 @@ def excel_file(rows):
             cell = sheet.cell(row=row_index, column=index)
             cell.value = row[key]
             cell.data_type = "s"
-    for index, width in enumerate((20, 20, 35, 25, 22, 24, 24, 24, 65), 1):
+    for index, width in enumerate((20, 20, 35, 25, 22, 24, 24, 24, 65, 36, 20, 12, 16, 16, 18), 1):
         sheet.column_dimensions[get_column_letter(index)].width = width
     sheet.freeze_panes = "A2"
     sheet.auto_filter.ref = sheet.dimensions
@@ -319,9 +320,7 @@ def create_app(database, model=None, *, import_csv=None, detector=None, sites=No
                 result["detection"] = engine.detect(path, min_confidence=score)
                 result["detection"].pop("image", None)
             if run_ocr:
-                words = recognize(path, lang=request.form.get("lang", ocr_lang))
-                result["ocr"] = match_photo(words, registry.list())
-                result["ocr"]["metadata"] = extract_label_fields(words)
+                result["ocr"] = analyze_label(path,registry.list(),lang=request.form.get("lang",ocr_lang))
         return jsonify(result)
 
     from .capture import load_sites, register_capture

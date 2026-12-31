@@ -105,18 +105,18 @@ $("analyze").addEventListener("click",async()=>{
     const detections=result.detection?.detections||[],ocr=result.ocr;
     if(detections.length===1||ocr?.label_kind){const kind=detections.length===1?detections[0].kind:ocr.label_kind;if([...form.elements.kind.options].some(o=>o.value===kind)){form.elements.kind.value=kind;if(!form.elements.name.value)form.elements.name.value=kind.replaceAll("_"," ");}}
     rawOCR=ocr?.ocr_text||"";$("recognized").textContent=rawOCR;$("recognized").hidden=!rawOCR;
-    for(const key of ["manufacturer","model","description"]){if(ocr?.metadata?.[key]&&!form.elements[key].value)form.elements[key].value=ocr.metadata[key];}
+    for(const key of ["manufacturer","model","description","mac_addresses"]){if(ocr?.metadata?.[key]&&!form.elements[key].value)form.elements[key].value=ocr.metadata[key];}
     if(ocr?.serial_candidates.length===1&&!form.elements.serial_number.value)form.elements.serial_number.value=ocr.serial_candidates[0];
     if(!form.elements.asset_id.value){
       if(ocr?.metadata?.asset_id)form.elements.asset_id.value=ocr.metadata.asset_id;
       else if(ocr?.candidate_asset_ids.length===1)form.elements.asset_id.value=ocr.candidate_asset_ids[0];
     }
-    message("analysis","Analysis complete. Edit any field if necessary, then save.");
+    message("analysis","Analysis complete. Edit any field if necessary, then save."+(ocr?.barcodes?.corroborated?.length?" Barcode verification: "+ocr.barcodes.corroborated.join(", "):""));
   }catch(e){message("analysis",e.message,true);}finally{busy=false;$("analyze").disabled=false;$("save").disabled=false;}
 });
 function makeReviewForm(row){
   const review=document.createElement("form");review.className="form-grid";
-  for(const [key,title] of [["asset_id","Asset ID"],["name","Name"],["serial_number","Serial"],["manufacturer","Manufacturer"],["model","Model"],["description","Description"]]){
+  for(const [key,title] of [["asset_id","Asset ID"],["name","Name"],["serial_number","Serial"],["manufacturer","Manufacturer"],["model","Model"],["description","Description"],["mac_addresses","MAC addresses"]]){
     const label=document.createElement("label");label.textContent=title;
     const input=document.createElement(key==="description"?"textarea":"input");input.name=key;input.value=row[key]||"";input.maxLength=key==="description"?2000:key==="asset_id"?64:250;input.required=key==="name"||(key==="asset_id"&&row.capture_mode==="legacy");label.append(input);review.append(label);
   }
@@ -155,7 +155,7 @@ async function history(){
       const item=document.createElement("article");item.className="observation";const head=document.createElement("strong");head.textContent=(row.asset_id||"Unidentified asset")+" · "+(row.name||"No category");
       const badge=document.createElement("span");badge.className="job-status "+row.status;badge.textContent=statusLabels[row.status]||row.status;
       const meta=document.createElement("p");meta.textContent=[row.site_name,row.room,new Date(row.recorded_at).toLocaleString(),row.operator].filter(Boolean).join(" · ");item.append(head,badge,meta);
-      const details=document.createElement("p");details.textContent=[row.manufacturer,row.model,row.description,row.quantity!=="1"?"Qty: "+row.quantity:"",row.usage,row.condition,row.job_error].filter(Boolean).join(" · ");if(details.textContent)item.append(details);
+      const details=document.createElement("p");details.textContent=[row.manufacturer,row.model,row.description,row.mac_addresses,row.barcode_summary,row.quantity!=="1"?"Qty: "+row.quantity:"",row.usage,row.condition,row.job_error].filter(Boolean).join(" · ");if(details.textContent)item.append(details);
       const links=document.createElement("div");for(const [role,title] of [["overview","Equipment photo"],["label","Label photo"],["extra","Additional photo"]]){if(!row[role+"_sha256"])continue;const a=document.createElement("a");a.href="/api/capture/"+row.id+"/"+role;a.textContent=title;a.target="_blank";a.rel="noopener noreferrer";links.append(a);}item.append(links);
       if(row.status==="failed"&&row.can_resolve){const retry=document.createElement("button");retry.textContent="Retry recognition";retry.addEventListener("click",async()=>{retry.disabled=true;try{await api("/api/capture/"+row.id+"/retry",{method:"POST"});retry.blur();await history();}catch(e){message("save-status",e.message,true);retry.disabled=false;}});item.append(retry);}
       if(["pending","failed"].includes(row.status)&&row.can_resolve&&row.id!==activeIT?.id)item.append(makeReviewForm(row));

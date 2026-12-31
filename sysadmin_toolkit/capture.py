@@ -163,7 +163,7 @@ def capture_state(mode, values, *, allow_incomplete=False, categories=None):
 
 
 def register_capture(app, registry, *, sites, kinds, validate_asset, engine, has_ocr, start_worker=False, categories=None, ocr_lang="eng"):
-    from .vision import recognize, match_photo, extract_label_fields, classify_label
+    from .vision import analyze_label
     from .campaigns import register_campaigns, check_campaign
     from .web import STATE_FIELDS
     from tempfile import TemporaryDirectory
@@ -212,11 +212,8 @@ def register_capture(app, registry, *, sites, kinds, validate_asset, engine, has
                 if name == "overview" and engine:
                     result["detection"] = engine.detect(path, min_confidence=0.5)
                     result["detection"].pop("image", None)
-                elif name == "label" and has_ocr:
-                    words = recognize(path, lang=lang or ocr_lang)
-                    result["ocr"] = match_photo(words, inventory)
-                    result["ocr"]["metadata"] = extract_label_fields(words)
-                    result["ocr"]["label_kind"] = classify_label(words)
+                elif name == "label":
+                    result["ocr"] = analyze_label(path,inventory,lang=lang or ocr_lang,run_ocr=has_ocr)
         return result
 
     @app.post("/api/capture/queue")
@@ -274,12 +271,15 @@ def register_capture(app, registry, *, sites, kinds, validate_asset, engine, has
             raw = ocr.get("ocr_text","")[:10000]
             status = "pending" if name or raw else "failed"
             error = "" if status=="pending" else "No supported object or readable label"
+            barcode=ocr.get("barcodes",{})
+            verified=barcode.get("corroborated",[])
+            barcode_summary=("Verified: "+", ".join(verified)+". " if verified else "")+(str(barcode.get("unclassified_count",0))+" unclassified codes" if barcode.get("unclassified_count",0) else "")
             with registry.connect() as conn:
-                conn.execute("""UPDATE observations SET asset_id=?,kind=?,name=?,serial_number=?,manufacturer=?,model=?,description=?,
-                    ocr_text=?,status=?,job_error=? WHERE id=? AND job_claim=? AND status='processing'""",
+                conn.execute("""UPDATE observations SET asset_id=?,kind=?,name=?,serial_number=?,manufacturer=?,model=?,description=?,mac_addresses=?,
+                    ocr_text=?,status=?,job_error=?,barcode_summary=? WHERE id=? AND job_claim=? AND status='processing'""",
                     (metadata.get("asset_id",""),kind,name,serials[0] if len(serials)==1 else "",
-                     metadata.get("manufacturer",""),metadata.get("model",""),metadata.get("description",""),
-                     raw,status,error,row["id"],claim))
+                     metadata.get("manufacturer",""),metadata.get("model",""),metadata.get("description",""),metadata.get("mac_addresses",""),
+                     raw,status,error,barcode_summary,row["id"],claim))
         except Exception:
             # Store a bounded, non-sensitive message and keep original evidence for review.
             with registry.connect() as conn:
@@ -333,7 +333,7 @@ def register_capture(app, registry, *, sites, kinds, validate_asset, engine, has
                                     location=site["name"] + (f" / {room}" if room else ""),
                                     address="", serial_number=request.form.get("serial_number", ""),
                                     manufacturer=request.form.get("manufacturer", ""), model=request.form.get("model", ""),
-                                    description=request.form.get("description", ""), site_id=site_id, **state))
+                                    description=request.form.get("description", ""), mac_addresses=request.form.get("mac_addresses",""), site_id=site_id, **state))
         if not raw_id: asset["asset_id"] = ""
         key = secrets.token_hex(16)
         recorded_at = datetime.now(timezone.utc).isoformat()
@@ -351,12 +351,12 @@ def register_capture(app, registry, *, sites, kinds, validate_asset, engine, has
             if existing and not pending:
                 asset["asset_id"] = existing["asset_id"]
                 # A resurvey without optional label data must not erase known metadata.
-                for field in ("manufacturer", "model", "description"):
+                for field in ("manufacturer", "model", "description", "mac_addresses"):
                     if not asset[field]:
                         asset[field] = existing[field]
                 if mode=="legacy":
                     for field in state: asset[field]=existing[field]
-                fields=("kind","name","location","serial_number","manufacturer","model","description",*STATE_FIELDS)
+                fields=("kind","name","location","serial_number","manufacturer","model","description","mac_addresses",*STATE_FIELDS)
                 conn.execute("UPDATE assets SET "+",".join(f+"=?" for f in fields)+" WHERE lower(asset_id)=lower(?)",tuple(asset[f] for f in fields)+(asset["asset_id"],))
             elif not pending:
                 registry._insert(conn, asset)
@@ -365,6 +365,7 @@ def register_capture(app, registry, *, sites, kinds, validate_asset, engine, has
                          (key, asset["asset_id"], asset["kind"], asset["name"], asset["serial_number"],
                           site_id, site["name"], room, source, recorded_at, operator, raw_ocr,
                           *overview, *label, asset["manufacturer"], asset["model"], asset["description"], status))
+            conn.execute("UPDATE observations SET mac_addresses=? WHERE id=?",(asset["mac_addresses"],key))
             conn.execute("UPDATE observations SET capture_mode=?,property_category=?,quantity=?,usage=?,condition=?,campaign_id=?,extra=?,extra_mime=?,extra_sha256=? WHERE id=?",
                          (mode,*state.values(),campaign,*extra,key))
         return jsonify(id=key, asset_id=asset["asset_id"], recorded_at=recorded_at, status=status), 201
@@ -375,7 +376,7 @@ def register_capture(app, registry, *, sites, kinds, validate_asset, engine, has
         limited = identity and not allowed(identity, {"viewer", "auditor"})
         with registry.connect() as conn:
             query = """SELECT id,asset_id,kind,name,serial_number,site_id,site_name,room,
-                    source,recorded_at,operator,ocr_text,overview_sha256,label_sha256,manufacturer,model,description,status,resolved_by,resolved_at,job_error,job_claim,capture_mode,property_category,quantity,usage,condition,campaign_id,extra_sha256 FROM observations"""
+                    source,recorded_at,operator,ocr_text,overview_sha256,label_sha256,manufacturer,model,description,mac_addresses,barcode_summary,status,resolved_by,resolved_at,job_error,job_claim,capture_mode,property_category,quantity,usage,condition,campaign_id,extra_sha256 FROM observations"""
             args = (identity["id"],) if limited else ()
             rows = conn.execute(query + (" WHERE operator=?" if limited else "") +
                                 " ORDER BY recorded_at DESC, id DESC", args)
@@ -456,7 +457,7 @@ def register_capture(app, registry, *, sites, kinds, validate_asset, engine, has
             asset = validate_asset(dict(asset_id=asset_id, name=data.get("name", ""),
                 kind=data.get("kind", row["kind"]), serial_number=data.get("serial_number", row["serial_number"]),
                 manufacturer=data.get("manufacturer", row["manufacturer"]), model=data.get("model", row["model"]),
-                description=data.get("description", row["description"]), address="",
+                description=data.get("description", row["description"]),mac_addresses=data.get("mac_addresses",row["mac_addresses"]), address="",
                 location=row["site_name"] + (f" / {row['room']}" if row["room"] else ""),site_id=row["site_id"],**state))
             existing = conn.execute("SELECT * FROM assets WHERE lower(asset_id)=lower(?)", (asset["asset_id"],)).fetchone()
             if existing:
@@ -465,18 +466,18 @@ def register_capture(app, registry, *, sites, kinds, validate_asset, engine, has
                 if data.get("confirm_existing") is not True:
                     return jsonify(error="Existing ID: explicitly confirm the match"), 409
                 asset["asset_id"] = existing["asset_id"]
-                for field in ("manufacturer","model","description","serial_number"):
+                for field in ("manufacturer","model","description","serial_number","mac_addresses"):
                     if not asset[field]: asset[field]=existing[field]
                 if mode=="legacy":
                     for field in state: asset[field]=existing[field]
-                fields = ("kind","name","location","serial_number","manufacturer","model","description",*STATE_FIELDS)
+                fields = ("kind","name","location","serial_number","manufacturer","model","description","mac_addresses",*STATE_FIELDS)
                 conn.execute("UPDATE assets SET " + ",".join(k+"=?" for k in fields) +
                              " WHERE lower(asset_id)=lower(?)", tuple(asset[k] for k in fields)+(asset["asset_id"],))
             else:
                 registry._insert(conn, asset)
-            conn.execute("""UPDATE observations SET asset_id=?,name=?,kind=?,serial_number=?,manufacturer=?,model=?,description=?,
+            conn.execute("""UPDATE observations SET asset_id=?,name=?,kind=?,serial_number=?,manufacturer=?,model=?,description=?,mac_addresses=?,
                          status='confirmed',resolved_at=?,resolved_by=?,property_category=?,quantity=?,usage=?,condition=? WHERE id=?""",
-                         tuple(asset[k] for k in ("asset_id","name","kind","serial_number","manufacturer","model","description"))+
+                         tuple(asset[k] for k in ("asset_id","name","kind","serial_number","manufacturer","model","description","mac_addresses"))+
                          (datetime.now(timezone.utc).isoformat(),identity["id"] if identity else "local-demo",*state.values(),key))
         return jsonify(status="confirmed",asset_id=asset["asset_id"])
 
