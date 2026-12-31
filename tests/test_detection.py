@@ -18,6 +18,17 @@ HAS_ORT = importlib.util.find_spec("onnxruntime") is not None
 
 
 class DetectorCoreTests(unittest.TestCase):
+    def test_disables_telemetry_before_session(self):
+        from unittest.mock import Mock,patch
+        from types import SimpleNamespace
+        ort=Mock()
+        ort.InferenceSession.return_value.get_inputs.return_value=[SimpleNamespace(shape=[1,3,416,416],type="tensor(float)",name="image")]
+        ort.InferenceSession.return_value.get_outputs.return_value=[SimpleNamespace(shape=[1,3549,85],type="tensor(float)")]
+        with patch.dict("sys.modules",{"onnxruntime":ort}),patch("sysadmin_toolkit.detection.verify_model",return_value=Path("demo.onnx")):
+            EquipmentDetector("demo.onnx")
+        names=[call[0] for call in ort.mock_calls]
+        self.assertLess(names.index("disable_telemetry_events"),names.index("InferenceSession"))
+
     def test_bad_model(self):
         with tempfile.TemporaryDirectory() as d:
             model = Path(d) / "bad.onnx"

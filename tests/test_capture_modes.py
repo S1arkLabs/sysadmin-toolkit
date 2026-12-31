@@ -58,8 +58,10 @@ class CaptureModesTests(unittest.TestCase):
         self.assertTrue(self.app.extensions["inventory_job_tick"]())
         self.assertEqual(self.review(key).status_code,400)
         self.assertEqual(self.post(f"/api/capture/{key}/state",{"usage":"unused","condition":"working"}).status_code,200)
-        self.assertEqual(self.review(key).status_code,200)
+        self.assertEqual(self.review(key,mac_addresses="020000000001;02-00-00-00-00-02").status_code,200)
         row=self.client.get("/api/assets").json[0]
+        self.assertEqual(row["mac_addresses"],"02:00:00:00:00:01; 02:00:00:00:00:02")
+        self.assertEqual(self.client.get("/api/capture").json[0]["mac_addresses"],row["mac_addresses"])
         self.assertEqual((row["property_category"],row["usage"],row["condition"],row["quantity"]),("it","unused","working","1"))
         self.assertEqual(self.post(f"/api/capture/{key}/state",{"usage":"used","condition":"broken"}).status_code,409)
 

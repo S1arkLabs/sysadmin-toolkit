@@ -147,6 +147,8 @@ class EquipmentDetector:
             import onnxruntime as ort
         except ImportError as exc:
             raise InputError("ONNX Runtime is required: pip install '.[detection]'") from exc
+        # Inventory inference must not opt in to provider telemetry.
+        ort.disable_telemetry_events()
         options = ort.SessionOptions()
         options.intra_op_num_threads = 2
         options.inter_op_num_threads = 1

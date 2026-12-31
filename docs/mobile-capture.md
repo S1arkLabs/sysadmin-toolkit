@@ -21,7 +21,7 @@ Without a model or Tesseract, the manual two-photo workflow still works.
 
 The branch is selected manually or through a GPS fix accepted only when its uncertainty circle lies within one geofence and intersects no other. Room is optional. Camera and GPS require a secure context or localhost.
 
-A private JSON mapping such as `{"special_equipment":"Special equipment"}` can add ordinary-property categories, using `--categories private/categories.json` or setting `INVENTORY_CATEGORIES_CONFIG=/config/categories.json` in the server configuration. These categories inherit the ordinary photo policy. No organization-specific categories are committed. Set `--ocr-lang eng+rus` (or `INVENTORY_OCR_LANG=eng+rus`) after installing the corresponding Tesseract language data. English is the default; recognition quality for real Russian labels is not yet validated.
+A private JSON mapping such as `{"special_equipment":"Special equipment"}` can add ordinary-property categories, using `--categories private/categories.json` or setting `INVENTORY_CATEGORIES_CONFIG=/config/categories.json` in the server configuration. These categories inherit the ordinary photo policy. No organization-specific categories are committed. Set `--ocr-lang eng+rus` (or `INVENTORY_OCR_LANG=eng+rus`) after installing the corresponding Tesseract language data. English is the default; recognition quality for real Russian labels is not yet validated. The optional local ZXing decoder reads QR and linear barcodes without opening their contents; see [vision.md](vision.md). Explicitly labeled MAC addresses are editable and exported separately.
 
 ### Campaigns
 
@@ -65,7 +65,7 @@ separate authorization.
 Production timestamps should distinguish device capture time (untrusted),
 server receipt time, and confirmation time. Camera files and EXIF are
 user-provided evidence, not tamper-proof proof of location or capture time.
-Multilingual label robustness, barcode decoding, room QR scanning, spreadsheet output of observation history, offline capture and specialized equipment/furniture training are future milestones.
+Multilingual label robustness on real labels, mixed orientations, room QR scanning, spreadsheet output of observation history, offline capture and specialized equipment/furniture training are future milestones.
 
 ## Tests
 

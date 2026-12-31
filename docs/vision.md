@@ -74,3 +74,13 @@ reports outside version control: they may contain real serial numbers,
 hostnames, names and other private workplace data. OCR output can be wrong even
 with a high score. Oblique, dirty, blurred, shiny or tiny labels need manual
 review or another photograph. Do not rely on OCR for access or security decisions.
+
+## Mobile label recognition (0.11 development)
+
+The mobile and web label pipeline applies EXIF orientation, reduces the processing copy to at most 2400 pixels on each side, and runs Tesseract on the upright image. If explicit high-confidence identity evidence is insufficient, it tests the three other right-angle rotations and selects the best supported result. OCR boxes refer to the EXIF-upright source. Original evidence is unchanged. When the fallback considers alternate orientations, unambiguous missing identity fields may be supplemented from strongly labeled lines; conflicts are not merged. Mixed-orientation text, perspective distortion and real-world accuracy still require validation.
+
+Install optional local barcode support with `python -m pip install ".[web,labels]"`. The server image includes ZXing. QR and linear codes are never followed or opened; only exact existing inventory/serial matches or corroboration of an explicit label field are returned. Arbitrary code contents (including URLs and Wi-Fi codes) are discarded, except for an unclassified count. Conflicting matches remain candidates for human review.
+
+Multiple explicitly labeled MAC addresses are normalized to colon-separated uppercase form and stored separated by semicolons. Service Tag is an explicit serial candidate; Express Service Code and manufacturing date are descriptive fields, not alternative asset IDs. No public model lookup or network service is required. ONNX Runtime telemetry is explicitly disabled before inference session creation; deployment should also enforce network egress restrictions.
+
+The tests use generated codes, fictional label text and the synthetic sample rotated at right angles. No corporate photographs or real serial/MAC data are included.

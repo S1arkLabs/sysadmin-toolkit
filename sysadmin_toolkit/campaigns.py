@@ -32,7 +32,7 @@ def report(conn,row):
     baseline=json.loads(row["baseline"])
     before={r["asset_id"].casefold():r for r in baseline}
     records=[dict(r) for r in conn.execute(
-        """SELECT id,asset_id,name,kind,manufacturer,model,serial_number,quantity,usage,condition,room,operator,recorded_at,resolved_at
+        """SELECT id,asset_id,name,kind,manufacturer,model,serial_number,mac_addresses,quantity,usage,condition,room,operator,recorded_at,resolved_at
            FROM observations WHERE campaign_id=? AND status='confirmed' ORDER BY recorded_at,id""",(row["id"],))]
     after={r["asset_id"].casefold():r for r in records}
     pending=conn.execute("SELECT COUNT(*) AS n FROM observations WHERE campaign_id=? AND status<>'confirmed'",(row["id"],)).fetchone()["n"]
