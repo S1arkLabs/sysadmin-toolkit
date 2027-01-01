@@ -105,7 +105,13 @@ It also records per-class TP/FP/FN using score-ordered one-to-one matching
 at IoU 0.5 and a fixed `--operating-threshold` (default 0.5), plus images
 with no detections at that threshold. These counts require complete annotations,
 including negatives; do not treat unannotated objects as confirmed false positives.
-Both runners report the same basic operating-point and latency fields. The exported
+Both runners report the same basic operating-point and latency fields.
+An explicitly reviewed negative image contains none of the active target
+classes, not merely zero upstream boxes. Report the negative sample size,
+number of negative images producing at least one detection at the operating
+threshold, and their ratio (null when no negatives are present). Negatives
+must be judged against the exact dataset class list; a six-class experiment
+does not measure false alerts against the full twelve-class taxonomy. The exported
 YOLOX production runtime uses ONNX Runtime CPUExecutionProvider; run the
 pretrained benchmark on CPU on the same host for an honest deployment comparison.
 A GPU smoke is not comparable to the CPU runtime. The example thresholds are

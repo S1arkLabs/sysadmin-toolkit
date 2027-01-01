@@ -32,6 +32,14 @@ def rows(path, fields):
             yield row
 
 
+def negative_candidate(row):
+    """Old review CSVs are positive-only; negatives must be explicitly declared."""
+    value = row.get("negative", "no")
+    if value not in ("yes", "no"):
+        raise InputError("Negative review flag must be yes or no")
+    return value == "yes"
+
+
 def read_review(path, *, heldout_only=False):
     splits = HELDOUT_SPLITS if heldout_only else SPLITS
     reviewed = {split: {} for split in splits}
@@ -44,9 +52,14 @@ def read_review(path, *, heldout_only=False):
             raise InputError("Invalid, duplicate or unapproved image review")
         if group in groups and groups[group] != split:
             raise InputError("Reviewed source group crosses splits")
+        if negative_candidate(row):
+            names = row.get("negative_classes", "").split(";")
+            if not names or names != sorted(set(names)) or any(name not in CUSTOM_KINDS for name in names):
+                raise InputError("Negative approval requires the exact reviewed class list")
         groups[group] = split
         seen.add(image_id)
-        reviewed[split][image_id] = {**row, "source_group": group}
+        reviewed[split][image_id] = {**row, "source_group": group,
+                                     "negative": "yes" if negative_candidate(row) else "no"}
     if any(not reviewed[s] for s in splits):
         raise InputError("Every split requires approved images")
     return reviewed
@@ -107,7 +120,10 @@ def read_boxes(path, reviewed, mapping):
         box = (mapping[mid], xmin, xmax, ymin, ymax)
         boxes[identity].append(box)
     for identity, values in boxes.items():
-        if not values or len(set(values)) != len(values):
+        negative = negative_candidate(reviewed[identity])
+        if negative and values:
+            raise InputError("Negative image conflicts with existing target annotations")
+        if (not negative and not values) or len(set(values)) != len(values):
             raise InputError("Approved image has missing or duplicate target annotations")
     return boxes
 
@@ -120,6 +136,10 @@ def convert(source, review, mapping_file, output, *, heldout_only=False):
         raise InputError("Output must be a new directory under an existing parent")
     reviewed, mapping = read_review(review, heldout_only=heldout_only), read_mapping(mapping_file)
     classes = sorted(mapping.values())
+    for split_rows in reviewed.values():
+        for row in split_rows.values():
+            if negative_candidate(row) and row["negative_classes"] != ";".join(classes):
+                raise InputError("Negative approval class list differs from the active mapping")
     categories = [{"id": i+1, "name": name} for i, name in enumerate(classes)]
     attribution = []
     with tempfile.TemporaryDirectory(prefix=".inventory-import-", dir=output.parent) as tmp:
@@ -148,6 +168,8 @@ def convert(source, review, mapping_file, output, *, heldout_only=False):
                     image.load()
                 info = {**metadata[identity], "source_group": reviewed[split][identity]["source_group"],
                         "openimages_id": identity}
+                if negative_candidate(reviewed[split][identity]):
+                    info["negative_reviewed"] = True
                 data["images"].append({"id": i, "file_name": filename, "width": width, "height": height, **info})
                 attribution.append({"split": split, "file_name": filename, **info})
                 for name, xmin, xmax, ymin, ymax in sorted(boxes[identity]):

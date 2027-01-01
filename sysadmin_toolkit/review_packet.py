@@ -10,7 +10,7 @@ from pathlib import Path
 
 from .core import InputError
 from .dataset import LICENSES, SPLITS
-from .openimages import REVIEW_FIELDS, UPSTREAM, read_boxes, read_mapping, read_metadata, read_review, rows
+from .openimages import REVIEW_FIELDS, UPSTREAM, read_boxes, read_mapping, read_metadata, read_review, rows, negative_candidate
 
 
 def collect_candidates(source, shortlist, mapping_file, *, offset=0, limit=100):
@@ -28,6 +28,7 @@ def collect_candidates(source, shortlist, mapping_file, *, offset=0, limit=100):
             raise InputError("Expected distinct unapproved shortlist rows")
         seen.add(identity)
         if offset <= i < offset + limit:
+            negative_candidate(row)
             selected.append(row)
     if not selected:
         raise InputError("No candidates in the requested batch")
@@ -65,6 +66,8 @@ def collect_candidates(source, shortlist, mapping_file, *, offset=0, limit=100):
                 overlay.save(marked, format="JPEG", quality=83)
             records.append(dict(image_id=identity, split=split, sha256=digest,
                                 classes=sorted({box[0] for box in boxes[identity]}),
+                                negative=negative_candidate(reviewed[identity]),
+                                negative_classes=sorted(mapping.values()),
                                 file=str(file.resolve()), preview=base64.b64encode(plain.getvalue()).decode("ascii"),
                                 overlay=base64.b64encode(marked.getvalue()).decode("ascii"), **metadata[identity]))
     return records
@@ -88,14 +91,15 @@ def merge_approved_batches(inputs, output, *, heldout_only=False):
     output = Path(output)
     if output.exists() or output.is_symlink():
         raise InputError("Review output already exists")
-    fields = ["image_id", "split", "source_group", "sha256", "license_id", "approved"]
+    fields = ["image_id", "split", "source_group", "sha256", "license_id", "approved", "negative", "negative_classes"]
     with tempfile.TemporaryDirectory(prefix=".review-merge-", dir=output.parent) as temp:
         stage = Path(temp) / "merged.csv"
         with stage.open("w", encoding="utf-8", newline="") as handle:
             writer = csv.DictWriter(handle, fieldnames=fields, extrasaction="ignore")
             writer.writeheader()
             for source in inputs:
-                writer.writerows(rows(source, REVIEW_FIELDS))
+                for row in rows(source, REVIEW_FIELDS):
+                    writer.writerow({**row, "negative": "yes" if negative_candidate(row) else "no"})
         reviewed = read_review(stage, heldout_only=heldout_only)
         # Exclusive destination creation avoids replacing an existing review.
         with output.open("xb") as handle:
@@ -127,7 +131,7 @@ small,p{line-height:1.5}small{color:#536471}a{color:#12645b;overflow-wrap:anywhe
 <section><h2 id="identity"></h2><p id="classes"></p><p><strong id="license"></strong><br><span id="creator"></span></p><p><a id="source" target="_blank" rel="noopener noreferrer">Open original source and license</a></p>
 <label><input type="checkbox" id="rights"> I verified the source and license for this exact photo.</label>
 <label><input type="checkbox" id="privacy"> I inspected the full original: no people, private labels or sensitive details.</label>
-<label><input type="checkbox" id="boxes"> I verified all target objects and bounding boxes are correct and complete.</label>
+<label><input type="checkbox" id="boxes"> <span id="boxes-label">I verified all target objects and bounding boxes are correct and complete.</span></label>
 <label>Physical object / photo session group<input type="text" id="group" maxlength="120" placeholder="e.g. chair-session-001"></label>
 <small>Use the same group for related shots. Related groups must not cross dataset splits.</small>
 <div class="controls"><button id="approve" class="primary">Approve</button><button id="reject">Reject</button></div><p id="notice" role="status"></p><small>Decisions are kept only in this tab. Export before closing or reloading. The packet and CSV are private.</small></section></main>
@@ -137,13 +141,14 @@ const rows=/*DATA*/;
 const $=id=>document.getElementById(id);
 let index=0, marked=true;
 const decisions=new Map();
-const fields=["image_id","split","source_group","sha256","license_id","approved"];
+const fields=["image_id","split","source_group","sha256","license_id","approved","negative","negative_classes"];
 function show(){
  const row=rows[index], decision=decisions.get(row.image_id);
  $("photo").src="data:image/jpeg;base64,"+(marked?row.overlay:row.preview);
  $("toggle").textContent=marked?"Hide boxes":"Show boxes";
  $("identity").textContent=row.image_id+" · "+row.split;
- $("classes").textContent=row.classes.join(", ");
+ $("classes").textContent=row.negative ? "Negative candidate · check all classes: "+row.negative_classes.join(", ") : row.classes.join(", ");
+ $("boxes-label").textContent=row.negative ? "I inspected the entire original and verified that none of the mapped target classes are present." : "I verified all target objects and bounding boxes are correct and complete.";
  $("license").textContent=row.license_id;
  $("creator").textContent=row.creator;
  $("file").textContent=row.file;
@@ -170,7 +175,7 @@ $("export").onclick=()=>{
  const approved=rows.filter(r=>decisions.get(r.image_id)?.status==="approved");
  if(!approved.length){$("notice").textContent="No approved photos to export.";return;}
  const quoted=v=>'"'+String(v).replaceAll('"','""')+'"';
- const csv=[fields.join(","),...approved.map(r=>fields.map(k=>quoted(k==="source_group"?decisions.get(r.image_id).group:k==="approved"?"yes":r[k])).join(","))].join("\r\n")+"\r\n";
+ const csv=[fields.join(","),...approved.map(r=>fields.map(k=>quoted(k==="source_group"?decisions.get(r.image_id).group:k==="approved"?"yes":k==="negative"?(r.negative?"yes":"no"):k==="negative_classes"?(r.negative?r.negative_classes.join(";"):""):r[k])).join(","))].join("\r\n")+"\r\n";
  const url=URL.createObjectURL(new Blob([csv],{type:"text/csv;charset=utf-8"}));
  const a=document.createElement("a");a.href=url;a.download="approved-review.csv";a.click();setTimeout(()=>URL.revokeObjectURL(url),2000);
 };
