@@ -1,0 +1,66 @@
+# Experimental pretrained detector benchmark
+
+Issue #5: test Grounding DINO Tiny before investing further in custom YOLOX
+training. This is not a production backend and does not change OCR or the
+current application detector.
+
+The upstream [model card](https://huggingface.co/IDEA-Research/grounding-dino-tiny)
+declares Apache-2.0; the benchmark pins the repository revision
+`a2bb814dd30d776dcf7e30523b00659f4f141c71` and verifies the published SHA-256
+of the safetensors weights. No model weights are distributed here. Review
+upstream model/data and dependency terms separately before redistributing.
+Use a dedicated Python environment with PyTorch/torchvision versions compatible
+with your hardware and Transformers 4.51–4.57.
+
+## Download once on an internet-enabled, non-production machine
+
+```sh
+python -m pip install "transformers>=4.51,<5" "huggingface-hub>=0.30,<1" "safetensors>=0.5,<1" pillow pycocotools
+python -c "from huggingface_hub import snapshot_download; snapshot_download('IDEA-Research/grounding-dino-tiny', revision='a2bb814dd30d776dcf7e30523b00659f4f141c71', local_dir='models/grounding-dino-tiny', allow_patterns=['*.json','*.txt','model.safetensors'])"
+```
+
+Install compatible PyTorch and torchvision separately using the official
+PyTorch instructions. Copy the complete pinned local snapshot to the offline
+inference host. Use a blocked-egress environment for workplace information;
+offline library flags are defensive settings, not a network sandbox.
+The script refuses missing or altered weight files, disables remote code and
+only uses safetensors. It records hashes of the snapshot configuration files;
+obtain those files from the exact pinned revision.
+
+## Quick smoke
+
+```sh
+python training/benchmark_pretrained.py --model-dir models/grounding-dino-tiny --device cuda --smoke --output reports/dino-smoke.json
+```
+
+Use `--device cpu` without CUDA. Create the private reports directory first.
+The smoke uses the existing CC0 workspace image (attribution in detection.md)
+and all 12 supported prompts. It measures execution and timing, not accuracy.
+Never extrapolate from one image. No corporate data belongs in Kaggle or GitHub.
+
+## Independent benchmark
+
+Collect rights-reviewed, fully annotated photos and use the same frozen
+COCO test split for both models (see training.md). Resolve cross-split duplicate
+candidates before evaluation. The pretrained model may have seen public images
+during pretraining, so do not claim pretraining-data independence unless verified.
+
+```sh
+python training/benchmark_pretrained.py --model-dir models/grounding-dino-tiny --device cuda --dataset private/coco --threshold .001 --output reports/dino-test.json
+python training/evaluate.py --dataset private/coco --model private/inventory.onnx --manifest private/manifest.json --output reports/yolox-test.json
+```
+
+Use `--duplicate-review private/duplicate-review.json` if review is required.
+The custom YOLOX model must have been trained on the corresponding authorized
+dataset with the exact manifest. Do not compare the synthetic YOLOX smoke score
+with a real-image pretrained score. For an operating point, set the detection
+threshold on validation data and freeze it before a separate test. AP is
+sensitive to score truncation; use the same low cutoff for comparison and
+report per-class AP, false positives/abstentions at the operating point, and
+latency on the same hardware. The pretrained runner reports per-class AP,
+prediction count, median/p95 end-to-end inference time and model provenance.
+Each category uses a distinct text prompt; scores are not calibrated and
+overlapping different classes can be ambiguous. Inference is sequential
+per prompt, so latency is conservative. This experiment is not yet a
+deployment recommendation; validate precision, latency and network isolation
+before changing the default backend.
