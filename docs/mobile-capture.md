@@ -88,16 +88,27 @@ replayed separately. A reload after reconnect recovers an unfinished IT draft.
 Use **Sync saved captures** to retry; the app also retries while the page is open.
 Errors retain the local evidence. Manual (non-batch) capture remains online-only.
 
-Keep the application open while disconnected; a fully offline first load or
-reload is not supported. The authenticated page must load again before syncing.
+Keep the application open while disconnected. After an online visit, an offline
+reload shows a generic reconnect screen (0.13); it does not cache authenticated
+HTML, account information or photos. The authenticated page must load again before
+new capture or synchronization. A first visit offline is not supported.
 Browser storage is not encrypted by the app and can be evicted by the browser;
 use managed tablets with device encryption, adequate storage, a dedicated
 browser profile and one active capture tab. Do not clear browser data until the
 queue is empty. Sign-out warns about outstanding records; only the same account
 can sync them. This is app-level partitioning, not protection from local device
-administrators. A closed campaign or invalid data may block a queued item:
-retain the device data and contact the auditor rather than repeatedly creating
-new observations. The authoritative timestamp is server receipt time, not an
+administrators. A closed campaign or invalid data may block a queued item. From version 0.13,
+blocked records are listed individually and are not continuously retried. After
+an explicit decision, an unavailable campaign can be changed to current inventory
+using the same capture key; if the server already received the original payload,
+the original is replayed rather than allocating a duplicate. Consult the auditor
+before moving campaign evidence. You can retry or explicitly remove a blocked
+local copy after checking server receipt; removal never deletes a server record.
+A local copy with no server receipt is the only copy and removal loses the photos.
+Sign-out or sign-in in another tab invalidates capture pages; stale operator API
+requests are rejected. Device administrators can still inspect browser storage.
+Unsubmitted photos (not yet committed to the outbox) may be lost on tab close or
+a session switch; finish saving before leaving the page. The authoritative timestamp is server receipt time, not an
 unverified device clock.
 
 Select English or Русский from the capture page; API values remain the same.

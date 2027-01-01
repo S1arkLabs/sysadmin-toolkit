@@ -91,6 +91,24 @@ class CaptureModesTests(unittest.TestCase):
             r=self.client.post("/api/capture/room-qr",data={"photo":(f,"room.png")},headers=self.headers)
             self.assertEqual(r.status_code,status,r.json)
 
+    def test_outbox_repair_closed_campaign(self):
+        day=datetime.now(timezone.utc).date().isoformat()
+        r=self.post("/api/campaigns",{"name":"Closed before sync","site_id":"demo","starts_on":day,"ends_on":day})
+        campaign=r.json["id"]
+        self.assertEqual(self.post(f"/api/campaigns/{campaign}/close",{}).status_code,200)
+        params={"client_key":"f"*32,"client_operator":"local-demo"}
+        blocked=self.queue("ordinary",campaign_id=campaign,**params)
+        self.assertEqual(blocked.status_code,400)
+        self.assertEqual(blocked.json["code"],"campaign_unavailable")
+        receipt="/api/capture/outbox/"+params["client_key"]
+        self.assertFalse(self.client.get(receipt).json["received"])
+        moved=self.queue("ordinary",**params)
+        self.assertEqual(moved.status_code,201,moved.json)
+        self.assertEqual(self.client.get(receipt).json["id"],moved.json["id"])
+        self.assertEqual(self.queue("ordinary",**params).json["id"],moved.json["id"])
+        self.assertEqual(self.queue("ordinary",campaign_id=campaign,**params).json["code"],"capture_key_conflict")
+        self.assertEqual(len(self.client.get("/api/capture").json),1)
+
     def test_durable_queue_idempotency(self):
         params={"client_key":"a"*32,"client_operator":"local-demo"}
         first=self.queue("it",**params)

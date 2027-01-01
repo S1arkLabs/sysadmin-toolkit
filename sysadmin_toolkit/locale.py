@@ -1,5 +1,15 @@
 """Capture UI translations. The API and stored enumerations remain language-neutral."""
 RU = {
+    "Unsynchronized captures remain on this managed tablet for this account. Sign out without syncing?":"Несинхронизированные записи останутся на этом устройстве для вашей учётной записи. Выйти без синхронизации?",
+    "Sync blocked":"Синхронизация заблокирована",
+    "Move to current inventory":"Перенести в текущий учёт",
+    "Retry this capture":"Повторить отправку",
+    "Remove local copy":"Удалить локальную копию",
+    "Move this capture out of its original campaign into current inventory?":"Перенести эту запись из исходной кампании в текущий учёт?",
+    "The server has a record. Removing this local copy does not delete the server record. Continue?":"Запись есть на сервере. Удаление локальной копии не удалит запись на сервере. Продолжить?",
+    "The server has no record. Removing the local copy permanently loses the unsent photos. Continue?":"Записи на сервере нет. Неотправленные фото будут безвозвратно удалены. Продолжить?",
+    "Unsubmitted photos will be lost. Sign out?":"Несохранённые фото будут потеряны. Выйти?",
+
     "Inventory capture":"Инвентаризация","Observation history":"История наблюдений",
     "Photograph one item and its identification label.":"Сфотографируйте предмет и его шильдик.",
     "Review equipment evidence.":"Проверка фотографий имущества.",

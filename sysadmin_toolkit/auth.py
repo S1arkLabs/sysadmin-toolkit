@@ -8,6 +8,7 @@ import secrets
 import ssl
 import time
 from pathlib import Path
+from urllib.parse import unquote
 
 from flask import abort, g, jsonify, redirect, render_template, request, session
 
@@ -190,7 +191,7 @@ def install_auth(app, registry, config):
     @app.before_request
     def authorize():
         path = request.path
-        if path in ("/login", "/api/login") or path.startswith("/static/"):
+        if path in ("/login", "/api/login", "/capture/offline-worker.js") or path.startswith("/static/"):
             return None
         token = session.get("auth")
         identity = None
@@ -203,6 +204,9 @@ def install_auth(app, registry, config):
         if not identity:
             return (jsonify(error="Authentication required"), 401) if path.startswith("/api/") else redirect("/login")
         g.identity = identity
+        expected_operator = request.headers.get("X-Inventory-Operator")
+        if expected_operator is not None and unquote(expected_operator) != identity["id"]:
+            return jsonify(error="The signed-in operator changed; reload the page",code="operator_changed"),409
         if path in ("/api/logout", "/api/me"):
             return None
         if path == "/capture" or path.startswith("/api/capture"):

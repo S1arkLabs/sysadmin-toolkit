@@ -83,6 +83,25 @@ class AuthTests(unittest.TestCase):
         second=queue(bob,"local:bob")
         self.assertEqual(second.status_code,201)
         self.assertNotEqual(second.json["id"],first.json["id"])
+        receipt="/api/capture/outbox/"+"a"*32
+        self.assertEqual(alice.get(receipt).json["id"],first.json["id"])
+        self.assertEqual(bob.get(receipt).json["id"],second.json["id"])
+        stale={"X-Inventory-Operator":"local%3Aalice"}
+        for path in ("/api/capture","/api/campaigns","/api/me",receipt):
+            response=bob.get(path,headers=stale)
+            self.assertEqual(response.status_code,409)
+            self.assertEqual(response.json["code"],"operator_changed")
+        self.assertFalse(bob.get("/api/capture/outbox/"+"b"*32).json["received"])
+        self.assertEqual(self.app.test_client().get(receipt).status_code,401)
+
+    def test_public_offline_worker_contains_no_identity(self):
+        r=self.client.get("/capture/offline-worker.js")
+        self.assertEqual(r.status_code,200)
+        self.assertEqual(r.headers["Service-Worker-Allowed"],"/capture")
+        self.assertIn("no-store",r.headers["Cache-Control"])
+        self.assertNotIn(b"local:alice",r.data)
+        self.assertNotIn(b"caches.open",r.data)
+        r.close()
 
     def test_password_hash(self):
         from sysadmin_toolkit.auth import hash_password, check_password

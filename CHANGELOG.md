@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.13.0 (development) — recoverable sync and shared tablets
+
+- Operator-bound API reads, stale-session detection and cross-tab logout/sign-in notifications.
+- Local-only recovery controls for blocked captures; explicit transfer from unavailable campaign to current inventory with the original idempotency key and conflict recovery.
+- Generic offline navigation fallback without caching authenticated HTML or data.
+- Extended browser regression coverage for closed campaigns, offline navigation and switching authenticated operators.
+
 ## 0.12.0 (development) — pilot capture resilience
 
 - Durable browser-local batch outbox, operator-bound idempotent uploads, recoverable IT drafts and retry after reconnect.
