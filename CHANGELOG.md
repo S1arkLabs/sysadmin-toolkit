@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.18.0 (development) — cross-split similarity audit
+
+- Bounded offline perceptual duplicate screening across training, validation and test images.
+- Training refuses incomplete or unresolved scans; reviews are bound to the exact dataset fingerprint.
+- GPU preflight runs before creating the training output directory, and the Kaggle notebook exposes the review step.
+
 ## 0.17.0 (development) — reviewed dataset acquisition
 
 - Deterministic Open Images shortlist with no automatic approvals.
