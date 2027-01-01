@@ -46,7 +46,15 @@ The new experimental default uses a single combined caption, exact token
 offset alignment, mean phrase-token scores, one best class per query and
 cross-class NMS. The report includes the top-two score gap (not calibrated).
 Use `--strategy sequential` for the previous baseline; compare on the same
-image and hardware. The combined approach may suppress genuinely overlapping
+image and hardware. A second smoke on the same image and Tesla T4 (same model revision, weights
+and library versions, commit `3442540`) completed in 7.01 s for detection and
+46.95 s for cold model loading. It returned 6 candidates at the 0.25 cutoff
+(mouse 0.863, keyboard 0.795, desk 0.539, cell_phone 0.562, laptop 0.537,
+server 0.321), versus 21 with the sequential approach. The laptop and phone
+boxes overlap the drawing tablet; the server candidate is also wrong. The
+observed 2.54x faster single-image run is not a robust latency estimate or
+accuracy claim: prompt scoring differs, there was no warm-up and only one
+image was tested. The combined approach may suppress genuinely overlapping
 objects or favor particular prompts. It needs real validation.
 Never extrapolate from one image. No corporate data belongs in Kaggle or GitHub.
 
@@ -58,15 +66,16 @@ candidates before evaluation. The pretrained model may have seen public images
 during pretraining, so do not claim pretraining-data independence unless verified.
 
 ```sh
-python training/benchmark_pretrained.py --model-dir models/grounding-dino-tiny --device cuda --dataset private/coco --threshold .001 --output reports/dino-test.json
-python training/evaluate.py --dataset private/coco --model private/inventory.onnx --manifest private/manifest.json --output reports/yolox-test.json
+python training/benchmark_pretrained.py --model-dir models/grounding-dino-tiny --device cpu --dataset private/coco --threshold .001 --operating-threshold .5 --output reports/dino-test.json
+python training/evaluate.py --dataset private/coco --model private/inventory.onnx --manifest private/manifest.json --score .001 --operating-threshold .5 --output reports/yolox-test.json
 ```
 
 Use `--duplicate-review private/duplicate-review.json` if review is required.
 The custom YOLOX model must have been trained on the corresponding authorized
 dataset with the exact manifest. Do not compare the synthetic YOLOX smoke score
 with a real-image pretrained score. For an operating point, set the detection
-threshold on validation data and freeze it before a separate test. AP is
+threshold on validation data (`--split val`, with a separate output filename)
+and freeze it before a separate test (`--split test`, the default). AP is
 sensitive to score truncation; use the same low cutoff for comparison and
 report per-class AP, false positives/abstentions at the operating point, and
 latency on the same hardware. The pretrained runner reports per-class AP,
@@ -75,6 +84,11 @@ It also records per-class TP/FP/FN using score-ordered one-to-one matching
 at IoU 0.5 and a fixed `--operating-threshold` (default 0.5), plus images
 with no detections at that threshold. These counts require complete annotations,
 including negatives; do not treat unannotated objects as confirmed false positives.
+Both runners report the same basic operating-point and latency fields. The exported
+YOLOX production runtime uses ONNX Runtime CPUExecutionProvider; run the
+pretrained benchmark on CPU on the same host for an honest deployment comparison.
+A GPU smoke is not comparable to the CPU runtime. The example thresholds are
+illustrative, not tuned, and should be selected per model on validation data.
 Scores are not calibrated and overlapping classes can be ambiguous. This experiment is not yet a
 deployment recommendation; validate precision, latency and network isolation
 before changing the default backend.
