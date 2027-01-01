@@ -81,7 +81,16 @@ private/openimages/
 Create `private/mapping.json` as a JSON object mapping exact upstream box class
 MIDs (for example the `/m/...` identifier in class descriptions) to distinct
 Toolkit class names listed above. Verify the class mapping before use. Do not
-use guessed MIDs. Generate a reproducible candidate list using the CSVs alone:
+use guessed MIDs. For a first furniture/peripheral subset, download the official
+V7 **Boxable class names** CSV and resolve exact names without guessing IDs:
+
+```sh
+python scripts/make_openimages_mapping.py --classes-csv private/boxable-classes.csv \
+  --classes chair desk laptop monitor keyboard mouse --output private/mapping.json
+```
+
+The resolver fails if an exact class is missing or ambiguous. Generate a
+reproducible candidate list using the CSVs alone:
 
 ```sh
 python scripts/shortlist_openimages.py --source private/openimages \
@@ -104,6 +113,36 @@ notices; the source CSV is not independent rights verification. The tool
 refuses inconsistent metadata and target group/depiction/inside boxes rather
 than dropping them. It does not check near-duplicates or prove a review was
 performed; those are curator responsibilities.
+
+### Optional offline visual review
+
+After downloading candidate JPEGs, generate a private HTML packet with previews,
+target boxes, exact source metadata and original-byte hashes. Open the HTML
+locally in a browser; no server or network request is required for the review
+UI itself. Follow the source link separately to verify rights, inspect the full
+original file for privacy and completeness, and assign conservative object/session
+groups. The packet never approves a candidate by default. Its previews are
+resized and are not sufficient for inspecting fine details.
+
+```sh
+python scripts/prepare_openimages_review.py --source private/openimages \
+  --shortlist private/candidates.csv --mapping private/mapping.json \
+  --output private/review-001.html --offset 0 --limit 100
+```
+
+Export approved rows before closing the tab (review state is not persistent).
+Repeat with offset 100, etc. Rename exported batches to unique names. Merge
+the approved CSVs when all splits have been reviewed:
+
+```sh
+python scripts/merge_openimages_reviews.py --output private/review.csv \
+  private/approved-001.csv private/approved-002.csv
+```
+
+The merge rejects duplicate IDs, unapproved records and source groups crossing
+splits. The importer independently rechecks source metadata, hashes and boxes.
+Keep HTML packets private because they contain embedded imagery and local paths.
+These tools aid review, not proof of rights or annotation quality.
 
 Save the resulting review CSV in the private directory and run:
 
