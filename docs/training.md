@@ -180,8 +180,8 @@ python training/kaggle_train.py --dataset /path/to/dataset \
 ```
 
 The training code uses YOLOX Tiny architecture, validation checkpoint
-selection, explicit seed, ONNX export without decoding inside the graph and
-test evaluation using the exact Toolkit CPU runtime. The output folder may
+selection, explicit seed, ONNX export via the public PyTorch API without decoding inside the graph and
+test evaluation using the exact Toolkit CPU runtime. The exporter checks the graph and forbids external tensor sidecars before generating its single-file integrity manifest. The output folder may
 contain large checkpoint files; keep them private until their data and license
 terms have been reviewed. The evaluation reports COCO mAP50–95, AP50, AP75 and
 per-class AP, not a promise of performance. Compare against a separately

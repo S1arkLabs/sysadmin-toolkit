@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.21.0 (development) — public ONNX export API
+
+- Replace the removed upstream private PyTorch ONNX exporter with a fixed-shape public export call.
+- Disable external weight files and validate the ONNX graph before creating its integrity manifest.
+- Exercise version-dependent export options and include ONNX-specific and smoke tests in detection CI.
+
 ## 0.20.0 (development) — smoke export checkpoint handling
 
 - Allow final-epoch export only for explicitly synthetic smoke training when validation never selects a best checkpoint.
