@@ -279,6 +279,56 @@ def _unrotate(words, angle, width, height, sx, sy):
     return result
 
 
+def _deskew_angle(image):
+    """Estimate a small residual rotation by bounded text-row projection.
+
+    Use a reduced grayscale crop; score concentration of dark pixels in rows.
+    No extra OCR calls or optional NumPy dependency are needed for estimation.
+    Reject weak peaks rather than rotating every noisy photo.
+    """
+    from PIL import Image,ImageOps
+    gray=ImageOps.autocontrast(image.convert("L"))
+    gray.thumbnail((700,700))
+    if min(gray.size)<60: return 0
+    # Crop margins before rotation to reduce the influence of label borders.
+    w,h=gray.size
+    gray=gray.crop((int(w*.10),int(h*.10),int(w*.90),int(h*.90)))
+    ink=gray.point(lambda x:255 if x<125 else 0)
+    def score(angle):
+        rotated=ink.rotate(angle,resample=Image.Resampling.BILINEAR,expand=False,fillcolor=0)
+        w,h=rotated.size
+        center=rotated.crop((int(w*.12),int(h*.12),int(w*.88),int(h*.88)))
+        rows=list(center.resize((1,center.height),Image.Resampling.BOX).tobytes())
+        avg=sum(rows)/len(rows)
+        if avg<1: return 0
+        return sum((x-avg)**2 for x in rows)/len(rows)/(avg+1)
+    baseline=score(0)
+    coarse=max(range(-15,16,5),key=score)
+    fine=max(range(max(-15,coarse-4),min(15,coarse+4)+1),key=score)
+    return fine if abs(fine)>=3 and score(fine)>max(1.0,baseline*1.35) else 0
+
+
+def _unrotate_arbitrary(words,angle,width,height,rotated_size,sx,sy):
+    """Map deskewed word boxes back to bounded EXIF-upright source coordinates."""
+    radians=math.radians(angle)
+    c,s=math.cos(radians),math.sin(radians)
+    rw,rh=rotated_size
+    def point(x,y):
+        dx,dy=x-rw/2,y-rh/2
+        return c*dx-s*dy+width/2,s*dx+c*dy+height/2
+    result=[]
+    for word in words:
+        x,y,w,h=word.box
+        corners=[point(a,b) for a,b in ((x,y),(x+w,y),(x,y+h),(x+w,y+h))]
+        xs=[a*sx for a,b in corners];ys=[b*sy for a,b in corners]
+        left=max(0,min(round(width*sx),round(min(xs))))
+        top=max(0,min(round(height*sy),round(min(ys))))
+        right=max(left,min(round(width*sx),round(max(xs))))
+        bottom=max(top,min(round(height*sy),round(max(ys))))
+        result.append(Word(word.text,word.confidence,(left,top,right-left,bottom-top),word.line))
+    return result
+
+
 def _identity_fields(words):
     meta=extract_label_fields(words)
     fields={k:meta[k] for k in ("asset_id","manufacturer","model")}
@@ -330,7 +380,7 @@ def recognize_label(image, *, lang="eng"):
     original_size=upright.size
     upright.thumbnail((2400,2400))
     width,height=upright.size
-    best=[];best_score=(-1,-1);alternatives=[]
+    best=[];best_score=(-1,-1);alternatives=[];best_angle=0
     with TemporaryDirectory(prefix="s1ark-ocr-") as directory:
         path=Path(directory)/"label.png"
         for angle in (0,90,180,270):
@@ -345,10 +395,28 @@ def recognize_label(image, *, lang="eng"):
             alternatives.append(mapped)
             if score>best_score:
                 best_score=score
-                best=mapped
+                best=mapped;best_angle=angle
             # Strongly labeled upright photos keep the low-latency path.
             if angle==0 and score[0]>=2 and score[1]>=15 and (serial_candidates(words,80) or extract_label_fields(words)["asset_id"]):
                 break
+        # Poor identifier evidence after orthogonal recognition: estimate a small
+        # residual tilt. Try at most two additional local OCR calls, and only
+        # accept a result with strictly stronger labeled evidence.
+        if best_score[0]<2 or not (serial_candidates(best,80) or extract_label_fields(best)["asset_id"]):
+            oriented=upright.rotate(best_angle,expand=True)
+            correction=_deskew_angle(oriented)
+            if correction:
+                for angle in (best_angle+correction,best_angle+correction+180):
+                    rotated=upright.rotate(angle,expand=True,resample=Image.Resampling.BICUBIC,fillcolor="white")
+                    rotated.save(path)
+                    try: words=recognize(path,lang=lang,timeout=12)
+                    except InputError: continue
+                    score=_label_score(words)
+                    mapped=_unrotate_arbitrary(words,angle,width,height,rotated.size,original_size[0]/width,original_size[1]/height)
+                    if score[0]>best_score[0]:
+                        best_score=score;best=mapped;alternatives.append(mapped)
+                        if score[0]>=2 and (serial_candidates(words,80) or extract_label_fields(words)["asset_id"]):
+                            break
     return _enrich_rotations(best,[a for a in alternatives if a is not best])
 
 

@@ -63,6 +63,25 @@ class LabelTests(unittest.TestCase):
                 self.assertEqual(serial_candidates(found,80),["DEMO123456"],angle)
                 self.assertTrue(all(min(w.box)>=0 for w in found))
 
+    @unittest.skipUnless(PIL and shutil.which("tesseract"),"Pillow/Tesseract required")
+    def test_deskewed_synthetic_label_and_box_bounds(self):
+        from PIL import Image,ImageFont
+        from sysadmin_toolkit.vision import _deskew_angle
+        from training.benchmark_labels import draw_label
+        try: font=ImageFont.truetype("DejaVuSans.ttf",36)
+        except OSError: self.skipTest("DejaVu Sans font unavailable")
+        image=draw_label(("Server","Manufacturer: Example Works","Model: DEMO-42","S/N: DESKEW123"),font.path)
+        self.assertEqual(_deskew_angle(image),0)
+        with tempfile.TemporaryDirectory() as d:
+            for angle in (-9,11):
+                rotated=image.rotate(angle,expand=True,resample=Image.Resampling.BICUBIC,fillcolor="white")
+                self.assertLessEqual(abs(_deskew_angle(rotated)+angle),3)
+                path=Path(d)/"label.png";rotated.save(path)
+                found=recognize_label(path)
+                self.assertEqual(serial_candidates(found,80),["DESKEW123"],angle)
+                self.assertTrue(all(x>=0 and y>=0 and x+w<=rotated.width and y+h<=rotated.height
+                                    for x,y,w,h in (word.box for word in found)))
+
     @unittest.skipUnless(PIL and ZX,"optional barcode decoder unavailable")
     def test_codes_confirm_identity_without_exposing_arbitrary_payload(self):
         import zxingcpp
