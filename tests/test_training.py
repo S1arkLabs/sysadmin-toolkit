@@ -86,6 +86,17 @@ class DatasetTests(unittest.TestCase):
         self.assertNotIn("coco_class_id",result["detections"][0])
         metrics=evaluate(self.root,model_path,manifest)
         self.assertAlmostEqual(metrics["mAP_50_95"],1.,places=5)
+        self.assertEqual(metrics["operating_counts_iou50"], {"printer": {"tp": 1, "fp": 0, "fn": 0}})
+        self.assertEqual(metrics["no_detection_images"],0)
+        self.assertEqual(metrics["providers"],["CPUExecutionProvider"])
+        self.assertGreaterEqual(metrics["median_seconds"],0)
+        self.assertEqual(metrics["split"],"test")
+        validation=evaluate(self.root,model_path,manifest,split="val")
+        self.assertEqual(validation["split"],"val")
+        self.assertIsNone(validation["test_images"])
+        self.assertEqual(validation["evaluated_images"],1)
+        with self.assertRaises(ValueError):
+            evaluate(self.root,model_path,manifest,score=.7,operating_threshold=.5)
         model_path.write_bytes(model_path.read_bytes()+b"x")
         with self.assertRaises(ValueError):verify_custom_model(model_path,manifest)
 
