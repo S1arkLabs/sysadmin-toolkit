@@ -97,6 +97,11 @@ python scripts/shortlist_openimages.py --source private/openimages \
   --mapping private/mapping.json --per-class 100 --output private/candidates.csv
 ```
 
+For a small held-out feasibility review, add `--splits val test` to avoid
+downloading the much larger training metadata. The shortlist still marks
+every candidate unapproved; the full importer/trainer still requires all
+three independently reviewed splits. Preserve the upstream split assignment.
+
 The limit is per target class per split before union; multi-class candidates
 can overlap. This is a deterministic shortlist for review, not a random
 statistical sample or a guarantee of balance. All rows start with `approved=no`.
