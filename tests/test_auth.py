@@ -174,7 +174,7 @@ class AuthTests(unittest.TestCase):
         conn.bind.return_value=True
         conn.search.return_value=True
         entry=MagicMock()
-        entry.entry_attributes_as_dict={"displayName":["Test User"],"memberOf":["CN=Inventory,DC=example,DC=test"]}
+        entry.entry_attributes_as_dict={"displayName":["Test User"],"memberOf":["CN=Inventory,DC=example,DC=test"],"sAMAccountName":["alice"],"userPrincipalName":["alice@example.test"]}
         conn.entries=[entry]
         with patch("ldap3.Tls") as tls, patch("ldap3.Server") as server, patch("ldap3.Connection",return_value=conn) as connection:
             identity=ldap_identity(config,"alice",PASSWORD)

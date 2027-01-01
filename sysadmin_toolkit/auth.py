@@ -76,8 +76,13 @@ def load_auth(path):
                                      "roles": role_set(info.get("roles"))}
     ldap = data.get("ldap")
     if ldap is not None:
-        if not isinstance(ldap, dict) or set(ldap) != {"host", "domain", "base_dn", "ca_file", "groups"}:
+        required={"host", "domain", "base_dn", "ca_file", "groups"}
+        if not isinstance(ldap, dict) or not required <= set(ldap) or set(ldap)-required-{"port"}:
             raise InputError("LDAPS requires host, domain, base_dn, ca_file and groups")
+        port=ldap.get("port",636)
+        if type(port) is not int or not 1<=port<=65535:
+            raise InputError("Invalid LDAPS port")
+        ldap["port"]=port
         for field in ("host", "domain"):
             if not isinstance(ldap[field], str) or not re.fullmatch(r"[A-Za-z0-9.-]+", ldap[field]):
                 raise InputError("Invalid LDAPS host or UPN domain")
@@ -113,7 +118,7 @@ def ldap_identity(config, username, password):
     try:
         tls = Tls(validate=ssl.CERT_REQUIRED, ca_certs_file=config["ca_file"],
                   valid_names=[config["host"]], sni=config["host"])
-        server = Server(config["host"], port=636, use_ssl=True, tls=tls, get_info=NONE, connect_timeout=5)
+        server = Server(config["host"], port=config.get("port",636), use_ssl=True, tls=tls, get_info=NONE, connect_timeout=5)
         conn = Connection(server, user=username + "@" + config["domain"], password=password,
                           receive_timeout=5, auto_referrals=False, raise_exceptions=True)
         if not conn.bind():
@@ -122,11 +127,17 @@ def ldap_identity(config, username, password):
         domain_upn = escape_filter_chars(username + "@" + config["domain"])
         query = f"(&(objectCategory=person)(objectClass=user)(sAMAccountName={escaped})(userPrincipalName={domain_upn}))"
         if not conn.search(config["base_dn"], query, search_scope=SUBTREE,
-                           attributes=["displayName", "memberOf", "sAMAccountName"], size_limit=2, time_limit=5):
+                           attributes=["displayName", "memberOf", "sAMAccountName", "userPrincipalName"], size_limit=2, time_limit=5):
             return None
         if len(conn.entries) != 1:
             return None
         entry = conn.entries[0].entry_attributes_as_dict
+        # Do not trust a successful search alone: verify the returned identity.
+        expected_upn=(username+"@"+config["domain"]).casefold()
+        sam=entry.get("sAMAccountName") or []
+        upn=entry.get("userPrincipalName") or []
+        if len(sam)!=1 or len(upn)!=1 or str(sam[0]).casefold()!=username.casefold() or str(upn[0]).casefold()!=expected_upn:
+            return None
         groups = entry.get("memberOf", [])
         roles = sorted({role for dn in groups for role in config["groups"].get(str(dn).casefold(), [])})
         if not roles:
@@ -141,6 +152,12 @@ def ldap_identity(config, username, password):
                 conn.unbind()
             except (LDAPException, OSError):
                 pass
+            finally:
+                # A failed TLS or bind can leave a socket on the connection.
+                sock=getattr(conn,"socket",None)
+                if sock is not None:
+                    try: sock.close()
+                    except OSError: pass
 
 
 def authenticate(config, username, password, provider):
