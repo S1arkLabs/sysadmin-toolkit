@@ -21,7 +21,7 @@ def main():
     pixel = base64.b64encode(buf.getvalue()).decode("ascii")
     records = [{
         "image_id": f"{i:016x}", "split": split, "sha256": str(i)*64,
-        "classes": [] if split == "val" else ["chair"], "negative": split == "val", "creator": "</script><script>alert(1)</script>",
+        "classes": [] if split == "val" else ["chair"], "negative": split == "val", "negative_classes": ["chair"], "creator": "</script><script>alert(1)</script>",
         "license_id": "CC0-1.0", "source_url": "https://example.invalid/photo",
         "file": f"fictional/{i}.jpg", "overlay": pixel, "preview": pixel,
     } for i, split in enumerate(("train", "val", "test"), 1)]
@@ -64,6 +64,7 @@ def main():
         assert [r["source_group"] for r in rows]==["chair-session-1","chair-session-2"]
         assert rows[0]["sha256"]=="1"*64
         assert [r["negative"] for r in rows] == ["no", "yes"]
+        assert [r["negative_classes"] for r in rows] == ["", "chair"]
         assert not errors, errors
         assert not any(url.startswith(("http:","https:")) for url in requests), requests
         assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")

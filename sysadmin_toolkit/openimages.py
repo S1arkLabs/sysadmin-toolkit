@@ -52,6 +52,10 @@ def read_review(path, *, heldout_only=False):
             raise InputError("Invalid, duplicate or unapproved image review")
         if group in groups and groups[group] != split:
             raise InputError("Reviewed source group crosses splits")
+        if negative_candidate(row):
+            names = row.get("negative_classes", "").split(";")
+            if not names or names != sorted(set(names)) or any(name not in CUSTOM_KINDS for name in names):
+                raise InputError("Negative approval requires the exact reviewed class list")
         groups[group] = split
         seen.add(image_id)
         reviewed[split][image_id] = {**row, "source_group": group,
@@ -132,6 +136,10 @@ def convert(source, review, mapping_file, output, *, heldout_only=False):
         raise InputError("Output must be a new directory under an existing parent")
     reviewed, mapping = read_review(review, heldout_only=heldout_only), read_mapping(mapping_file)
     classes = sorted(mapping.values())
+    for split_rows in reviewed.values():
+        for row in split_rows.values():
+            if negative_candidate(row) and row["negative_classes"] != ";".join(classes):
+                raise InputError("Negative approval class list differs from the active mapping")
     categories = [{"id": i+1, "name": name} for i, name in enumerate(classes)]
     attribution = []
     with tempfile.TemporaryDirectory(prefix=".inventory-import-", dir=output.parent) as tmp:

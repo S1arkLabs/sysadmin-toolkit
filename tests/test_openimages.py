@@ -165,14 +165,15 @@ class ImportTests(unittest.TestCase):
         with (directory / "metadata.csv").open("a", encoding="utf-8") as handle:
             handle.write(f"{identity},Synthetic negative,https://example.invalid/negative,https://creativecommons.org/licenses/by/2.0/,Fixture\n")
         negative = dict(image_id=identity, split="test", source_group="negative-test",
-                        sha256=sha256_file(photo), license_id="CC-BY-2.0", approved="yes", negative="yes")
-        positive = [{**r, "negative": "no"} for r in self.approved]
+                        sha256=sha256_file(photo), license_id="CC-BY-2.0", approved="yes", negative="yes", negative_classes="laptop")
+        positive = [{**r, "negative": "no", "negative_classes": ""} for r in self.approved]
         self.write(self.review, positive + [negative])
         candidate = self.root / "negative.csv"
         self.write(candidate, [{**negative, "approved":"no", "source_group":"", "sha256":""}])
         packet = collect_candidates(self.root, candidate, self.mapping)
         self.assertTrue(packet[0]["negative"])
         self.assertEqual(packet[0]["classes"], [])
+        self.assertEqual(packet[0]["negative_classes"], ["laptop"])
         merged = self.root / "merged.csv"
         merge_approved_batches([self.review], merged)
         audit = convert(self.root, merged, self.mapping, self.out)
@@ -180,9 +181,12 @@ class ImportTests(unittest.TestCase):
         data = json.loads((self.out/"annotations/instances_test2017.json").read_text())
         self.assertTrue(data["images"][1]["negative_reviewed"])
         self.assertEqual(len(data["annotations"]), 1)
+        self.mapping.write_text(json.dumps({"/m/synthetic_laptop":"laptop","/m/synthetic_mouse":"mouse"}))
+        with self.assertRaisesRegex(ValueError, "class list differs"):
+            convert(self.root, merged, self.mapping, self.root/"changed")
 
     def test_negative_cannot_discard_known_target_box(self):
-        self.write(self.review, [{**r, "negative": "yes" if r["split"] == "test" else "no"} for r in self.approved])
+        self.write(self.review, [{**r, "negative": "yes" if r["split"] == "test" else "no", "negative_classes": "laptop"} for r in self.approved])
         with self.assertRaisesRegex(ValueError, "conflicts"):
             self.run_import()
         self.assertFalse(self.out.exists())

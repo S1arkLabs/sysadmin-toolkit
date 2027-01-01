@@ -130,7 +130,10 @@ this column stay positive-only). The split's upstream boxes CSV must be
 available; a negative candidate with any mapped target annotation is rejected.
 Absence of upstream boxes alone is **not** evidence of absence. Inspect the
 entire original for every mapped target class, source/license and privacy;
-the review packet shows a distinct confirmation for negatives.
+the review packet shows a distinct confirmation for negatives, with the full
+active class list. Approved negative CSV rows must include `negative_classes`
+(the exact sorted class names separated by semicolons). Changing the mapping
+requires a new negative review.
 The converter writes `negative_reviewed: true` only for explicit approved
 negatives; COCO validation rejects unmarked zero-annotation images and
 contradictory markers. Each split still needs positive examples of all classes.

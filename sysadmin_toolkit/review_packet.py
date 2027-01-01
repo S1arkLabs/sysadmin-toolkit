@@ -67,6 +67,7 @@ def collect_candidates(source, shortlist, mapping_file, *, offset=0, limit=100):
             records.append(dict(image_id=identity, split=split, sha256=digest,
                                 classes=sorted({box[0] for box in boxes[identity]}),
                                 negative=negative_candidate(reviewed[identity]),
+                                negative_classes=sorted(mapping.values()),
                                 file=str(file.resolve()), preview=base64.b64encode(plain.getvalue()).decode("ascii"),
                                 overlay=base64.b64encode(marked.getvalue()).decode("ascii"), **metadata[identity]))
     return records
@@ -90,7 +91,7 @@ def merge_approved_batches(inputs, output, *, heldout_only=False):
     output = Path(output)
     if output.exists() or output.is_symlink():
         raise InputError("Review output already exists")
-    fields = ["image_id", "split", "source_group", "sha256", "license_id", "approved", "negative"]
+    fields = ["image_id", "split", "source_group", "sha256", "license_id", "approved", "negative", "negative_classes"]
     with tempfile.TemporaryDirectory(prefix=".review-merge-", dir=output.parent) as temp:
         stage = Path(temp) / "merged.csv"
         with stage.open("w", encoding="utf-8", newline="") as handle:
@@ -140,13 +141,13 @@ const rows=/*DATA*/;
 const $=id=>document.getElementById(id);
 let index=0, marked=true;
 const decisions=new Map();
-const fields=["image_id","split","source_group","sha256","license_id","approved","negative"];
+const fields=["image_id","split","source_group","sha256","license_id","approved","negative","negative_classes"];
 function show(){
  const row=rows[index], decision=decisions.get(row.image_id);
  $("photo").src="data:image/jpeg;base64,"+(marked?row.overlay:row.preview);
  $("toggle").textContent=marked?"Hide boxes":"Show boxes";
  $("identity").textContent=row.image_id+" · "+row.split;
- $("classes").textContent=row.negative ? "Negative candidate (no target objects)" : row.classes.join(", ");
+ $("classes").textContent=row.negative ? "Negative candidate · check all classes: "+row.negative_classes.join(", ") : row.classes.join(", ");
  $("boxes-label").textContent=row.negative ? "I inspected the entire original and verified that none of the mapped target classes are present." : "I verified all target objects and bounding boxes are correct and complete.";
  $("license").textContent=row.license_id;
  $("creator").textContent=row.creator;
@@ -174,7 +175,7 @@ $("export").onclick=()=>{
  const approved=rows.filter(r=>decisions.get(r.image_id)?.status==="approved");
  if(!approved.length){$("notice").textContent="No approved photos to export.";return;}
  const quoted=v=>'"'+String(v).replaceAll('"','""')+'"';
- const csv=[fields.join(","),...approved.map(r=>fields.map(k=>quoted(k==="source_group"?decisions.get(r.image_id).group:k==="approved"?"yes":k==="negative"?(r.negative?"yes":"no"):r[k])).join(","))].join("\r\n")+"\r\n";
+ const csv=[fields.join(","),...approved.map(r=>fields.map(k=>quoted(k==="source_group"?decisions.get(r.image_id).group:k==="approved"?"yes":k==="negative"?(r.negative?"yes":"no"):k==="negative_classes"?(r.negative?r.negative_classes.join(";"):""):r[k])).join(","))].join("\r\n")+"\r\n";
  const url=URL.createObjectURL(new Blob([csv],{type:"text/csv;charset=utf-8"}));
  const a=document.createElement("a");a.href=url;a.download="approved-review.csv";a.click();setTimeout(()=>URL.revokeObjectURL(url),2000);
 };
