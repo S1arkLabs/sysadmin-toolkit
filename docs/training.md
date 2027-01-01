@@ -169,10 +169,10 @@ The notebook uses a pinned upstream YOLOX source revision
 Review dependencies and trusted sources before enabling internet access.
 Use the notebook with the current reviewed Toolkit source, not a mutable
 unknown fork. The Kaggle account, GPU and data are external prerequisites;
-a private Kaggle GPU preflight ran successfully on two Tesla T4 devices. The full training notebook has not yet been executed.
+a private Kaggle GPU preflight ran successfully on two Tesla T4 devices. A private synthetic GPU run completed three epochs on one T4 with AP=0; it stopped before export because no validation-best checkpoint existed. Real-data training remains pending.
 
 For manual GPU training, use the same pinned upstream revision, install its
-package and required dependencies, then run:
+package and required dependencies (install the reviewed YOLOX checkout with `pip install --no-build-isolation --no-deps -e /path/to/YOLOX` after installing its dependencies), then run:
 
 ```sh
 python training/kaggle_train.py --dataset /path/to/dataset \
@@ -207,8 +207,8 @@ and rejects the flag for real data. The exported manifest and evaluation
 metrics identify the smoke test; the ordinary inference runtime rejects such
 models, while the held-out evaluator can test their output contract. This
 guard is not a signature or protection against deliberate manifest forgery.
-Keep smoke weights private. **Smoke metrics are not real-world accuracy**.
-No GPU training result is claimed until the whole runner succeeds.
+If validation does not produce a best checkpoint, the smoke runner can export the final epoch for pipeline testing only. Real training still requires a validation-selected checkpoint. The manifest records the exported checkpoint filename. Keep smoke weights private. **Smoke metrics are not real-world accuracy**.
+A completed training epoch alone does not establish a successful end-to-end run; export and held-out evaluation must also succeed.
 
 ## Deploy an approved trained model
 

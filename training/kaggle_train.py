@@ -12,9 +12,20 @@ sys.path.insert(0,str(ROOT))
 from sysadmin_toolkit.dataset import validate_dataset
 from sysadmin_toolkit.duplicate_audit import scan, verify_review
 from sysadmin_toolkit.model_manifest import create_manifest, read_manifest
-from evaluate import evaluate
+from training.evaluate import evaluate
 
 UPSTREAM_COMMIT="6ddff4824372906469a7fae2dc3206c7aa4bbaee"
+
+
+def select_checkpoint(directory: Path, *, synthetic_smoke: bool) -> Path:
+    """Only smoke tests may export the last epoch when validation never improves."""
+    best = directory / "best_ckpt.pth"
+    if best.is_file():
+        return best
+    final = directory / "last_epoch_ckpt.pth"
+    if synthetic_smoke and final.is_file():
+        return final
+    raise RuntimeError("Training did not produce a validation-selected checkpoint")
 
 
 def main():
@@ -59,7 +70,7 @@ def main():
     (output/"duplicate-audit.json").write_text(json.dumps(duplicate_report,indent=2),encoding="utf-8")
     if duplicate_review is not None:
         (output/"duplicate-review.json").write_text(json.dumps(duplicate_review,indent=2),encoding="utf-8")
-    env=dict(os.environ,INVENTORY_DATASET=str(dataset),INVENTORY_NUM_CLASSES=str(len(audit["classes"])),
+    env=dict(os.environ,PYTHONUNBUFFERED="1",INVENTORY_DATASET=str(dataset),INVENTORY_NUM_CLASSES=str(len(audit["classes"])),
              INVENTORY_TRAIN_OUTPUT=str(output/"checkpoints"),INVENTORY_EPOCHS=str(args.epochs))
     exp=str(ROOT/"training/yolox_inventory_exp.py")
     train=[sys.executable,str(repo/"tools/train.py"),"-f",exp,"-d","1","-b",str(args.batch_size),"--fp16"]
@@ -67,15 +78,14 @@ def main():
         train.extend(["-c",str(args.checkpoint.resolve())])
     start=time.monotonic()
     subprocess.run(train,cwd=repo,env=env,check=True)
-    checkpoint=output/"checkpoints"/"s1ark-inventory"/"best_ckpt.pth"
-    if not checkpoint.is_file():
-        raise RuntimeError("Training did not produce a validation-selected checkpoint")
+    checkpoint=select_checkpoint(output/"checkpoints"/"s1ark-inventory", synthetic_smoke=args.synthetic_smoke)
+    print(f"Export checkpoint: {checkpoint.name}", flush=True)
     model=output/"inventory.onnx"
     subprocess.run([sys.executable,str(repo/"tools/export_onnx.py"),"-f",exp,"-c",str(checkpoint),
                     "--output-name",str(model),"--no-onnxsim"],cwd=repo,env=env,check=True)
     manifest=output/"manifest.json"
     payload=create_manifest(model,"s1ark-inventory-yolox-tiny",audit["classes"],dataset_sha256=audit["dataset_sha256"])
-    payload.update(synthetic_smoke=args.synthetic_smoke, duplicate_scan_algorithm=duplicate_report["algorithm"],duplicate_scan_threshold=duplicate_report["threshold"],
+    payload.update(synthetic_smoke=args.synthetic_smoke, export_checkpoint=checkpoint.name, duplicate_scan_algorithm=duplicate_report["algorithm"],duplicate_scan_threshold=duplicate_report["threshold"],
                    duplicate_candidates=len(duplicate_report["pairs"]),upstream_commit=commit,epochs=args.epochs,batch_size=args.batch_size,seed=42,
                    elapsed_seconds=round(time.monotonic()-start,1),torch_version=str(torch.__version__))
     manifest.write_text(json.dumps(payload,indent=2),encoding="utf-8")

@@ -28,6 +28,22 @@ class SmokeTests(unittest.TestCase):
             with self.assertRaises(FileExistsError):
                 generate(a)
 
+    def test_checkpoint_selection(self):
+        from training.kaggle_train import select_checkpoint
+        with tempfile.TemporaryDirectory() as temp:
+            directory = Path(temp)
+            with self.assertRaises(RuntimeError):
+                select_checkpoint(directory, synthetic_smoke=True)
+            last = directory / "last_epoch_ckpt.pth"
+            last.touch()
+            self.assertEqual(select_checkpoint(directory, synthetic_smoke=True), last)
+            with self.assertRaisesRegex(RuntimeError, "validation-selected"):
+                select_checkpoint(directory, synthetic_smoke=False)
+            best = directory / "best_ckpt.pth"
+            best.touch()
+            self.assertEqual(select_checkpoint(directory, synthetic_smoke=True), best)
+            self.assertEqual(select_checkpoint(directory, synthetic_smoke=False), best)
+
     def test_smoke_manifest_rejected_by_default(self):
         with tempfile.TemporaryDirectory() as temp:
             model = Path(temp) / "test.onnx"
