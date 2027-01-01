@@ -16,7 +16,7 @@ def evaluate(dataset, model, manifest, *, score=.001):
     metadata = read_manifest(manifest)
     if audit["dataset_sha256"] != metadata.get("dataset_sha256") or audit["classes"] != metadata["classes"]:
         raise ValueError("Held-out dataset does not match model manifest")
-    detector = EquipmentDetector(model, manifest)
+    detector = EquipmentDetector(model, manifest, allow_synthetic_smoke=audit["synthetic"])
     coco = COCO(str(root / "annotations/instances_test2017.json"))
     predictions=[]
     for image_id in coco.getImgIds():
@@ -43,7 +43,7 @@ def evaluate(dataset, model, manifest, *, score=.001):
             "test_images":len(coco.getImgIds()),"predictions":len(predictions),
             "minimum_score":score,"mAP_50_95":float(evaluator.stats[0]),
             "mAP_50":float(evaluator.stats[1]),"mAP_75":float(evaluator.stats[2]),
-            "class_mAP_50_95":per_class,"review_required":True}
+            "class_mAP_50_95":per_class,"review_required":True, "synthetic_smoke":audit["synthetic"]}
 
 
 if __name__=="__main__":

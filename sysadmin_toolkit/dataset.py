@@ -15,6 +15,7 @@ def validate_dataset(root):
     root = Path(root).resolve()
     seen_hashes, seen_groups = {}, {}
     counts, classes, fingerprint = {}, None, hashlib.sha256()
+    synthetic = False
     for split in SPLITS:
         path = root / "annotations" / f"instances_{split}2017.json"
         try:
@@ -57,6 +58,7 @@ def validate_dataset(root):
                 value = image.get(field)
                 if not isinstance(value,str) or not value.strip() or len(value)>500:
                     raise InputError(f"Missing provenance field {field}")
+            synthetic |= image["source_url"].startswith("urn:synthetic:")
             group = image["source_group"]
             if group in seen_groups and seen_groups[group] != split:
                 raise InputError("Source-group leakage across dataset splits")
@@ -101,4 +103,4 @@ def validate_dataset(root):
         if set(class_counts)!=set(classes):
             raise InputError(f"Every class must have labeled examples in {split}")
         counts[split]={"images":len(images),"objects":dict(class_counts)}
-    return {"classes":classes,"counts":counts,"dataset_sha256":fingerprint.hexdigest()}
+    return {"classes":classes,"counts":counts,"dataset_sha256":fingerprint.hexdigest(), "synthetic": synthetic}

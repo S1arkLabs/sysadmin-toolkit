@@ -38,9 +38,11 @@ def read_manifest(path):
     return data
 
 
-def verify_custom_model(model, manifest):
+def verify_custom_model(model, manifest, *, allow_synthetic_smoke=False):
     path = Path(model).resolve(strict=True)
     data = read_manifest(manifest)
+    if data.get("synthetic_smoke", False) is not False and not (allow_synthetic_smoke and data.get("synthetic_smoke") is True):
+        raise InputError("Synthetic smoke-test model is not approved for deployment")
     if not path.is_file() or path.suffix.lower() != ".onnx" or path.stat().st_size != data["size_bytes"]:
         raise InputError("Custom model file does not match manifest")
     if sha256_file(path) != data["sha256"]:
