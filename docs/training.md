@@ -53,6 +53,75 @@ provenance and duplicate hashes/groups. Its fingerprint is tied to annotation
 bytes and image bytes. It does not assert dataset balance, labeling quality
 or enough examples to generalize.
 
+## Candidate acquisition from Open Images V7
+
+[Open Images V7](https://storage.googleapis.com/openimages/web/download_v7.html)
+provides normalized object boxes, class MIDs and image metadata. The
+[upstream project](https://github.com/openimages/dataset) describes annotation
+licensing and warns users to verify individual image rights. A license column
+alone is not approval. Use the official class description CSV to check exact
+class meanings. Start with furniture, laptops and peripherals where exact
+matching categories exist; do not map a television to a monitor, or generic
+computer equipment to a server, NAS or network device without verified labels.
+Such specialized classes will need separate authorized data. Preserve upstream
+train/validation/test splits and do not silently relabel annotations.
+
+Download only the metadata/box CSV files and selected images via the documented
+upstream download method, in a permitted network environment. The importer
+never downloads or activates a network connection. Place original-format
+metadata and box CSVs under a private source directory:
+
+```text
+private/openimages/
+  train/       metadata.csv, boxes.csv, images/<ImageID>.jpg
+  validation/  metadata.csv, boxes.csv, images/<ImageID>.jpg
+  test/        metadata.csv, boxes.csv, images/<ImageID>.jpg
+```
+
+Create `private/mapping.json` as a JSON object mapping exact upstream box class
+MIDs (for example the `/m/...` identifier in class descriptions) to distinct
+Toolkit class names listed above. Verify the class mapping before use. Do not
+use guessed MIDs. Generate a reproducible candidate list using the CSVs alone:
+
+```sh
+python scripts/shortlist_openimages.py --source private/openimages \
+  --mapping private/mapping.json --per-class 100 --output private/candidates.csv
+```
+
+The limit is per target class per split before union; multi-class candidates
+can overlap. This is a deterministic shortlist for review, not a random
+statistical sample or a guarantee of balance. All rows start with `approved=no`.
+Download the candidate JPEGs to the corresponding split, with the original
+Open Images coordinate orientation (no crop, resize, or EXIF rotation that
+would invalidate boxes). Review **each** source page/license, privacy, physical
+object identity, image/box alignment, and completeness of all selected labels.
+Exclude people, sensitive labels, depictions and ambiguous items. Remove
+unapproved rows entirely and fill `source_group` with a conservative physical
+object/photo-session grouping, `sha256` with the reviewed JPEG's SHA-256, and
+`approved=yes` only for actually reviewed rows. Keep `license_id` consistent
+with individually verified source rights. Preserve attribution and license
+notices; the source CSV is not independent rights verification. The tool
+refuses inconsistent metadata and target group/depiction/inside boxes rather
+than dropping them. It does not check near-duplicates or prove a review was
+performed; those are curator responsibilities.
+
+Save the resulting review CSV in the private directory and run:
+
+```sh
+python scripts/import_openimages.py --source private/openimages \
+  --mapping private/mapping.json --review private/review.csv \
+  --output private/inventory-coco
+python scripts/validate_inventory_dataset.py private/inventory-coco
+```
+
+The converter copies reviewed JPEG bytes unchanged, converts normalized boxes
+to the COCO pixel format, writes per-image attribution and audit files, and
+requires class coverage in all three splits. On failed validation it does not
+publish an output directory. Review data, candidate URLs, images and weights
+remain private. It has been exercised on generated fixtures, not a downloaded
+Open Images corpus. Dataset selection, actual rights review, GPU training and
+independent evaluation are still required.
+
 ## Kaggle training
 
 Import [the notebook](../training/kaggle_inventory.ipynb) into Kaggle Notebooks,
