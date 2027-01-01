@@ -48,7 +48,7 @@ class WebTests(unittest.TestCase):
         for lang in ("eng", "eng+rus", "rus"):
             with self.subTest(lang=lang):
                 page=create_app(self.db,ocr_lang=lang).test_client().get("/")
-                self.assertRegex(page.data,rb'<option value="'+lang.encode()+rb'"\s+selected>')
+                self.assertRegex(page.data,rb'<option value="'+re.escape(lang.encode())+rb'"\s+selected>')
 
     def test_reject_external_host(self):
         self.assertEqual(self.client.get("/", headers={"Host": "example.test"}).status_code, 400)
