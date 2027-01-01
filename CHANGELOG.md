@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.14.0 (development) — LDAPS integration verification
+
+- Verify both returned AD account name and UPN, rejecting mismatched or ambiguous directory results.
+- Optional LDAPS port (default 636), still requiring certificate and hostname validation.
+- Real TLS/LDAP wire tests with a synthetic loopback fixture plus interactive read-only AD lab acceptance checker.
+- Live AD and physical tablet validation remain pending.
+
 ## 0.13.0 (development) — recoverable sync and shared tablets
 
 - Operator-bound API reads, stale-session detection and cross-tab logout/sign-in notifications.

@@ -68,7 +68,10 @@ certificate checks. Install the optional auth dependency.
 
 User enters the short sAMAccountName and password. The adapter binds as the
 user over TCP 636 with certificate and host validation, no referrals, then
-searches exactly that identity and maps directly assigned group DNs. No
+searches exactly that identity and maps directly assigned group DNs. The
+returned sAMAccountName and userPrincipalName must both match the submitted
+account and configured UPN domain. An optional integer `port` allows a
+nonstandard LDAPS endpoint; it never enables cleartext LDAP. No
 password is stored. Nested or primary group membership is not supported
 in this first adapter. Users outside the configured groups are denied.
 Sessions expire after eight hours; changes to AD membership are applied
@@ -163,3 +166,32 @@ and operator/session isolation on the server. API calls from the capture page
 carry an expected operator hint; if it differs from the server session, requests
 are rejected rather than reading or writing under the new account. This is
 defense in depth, not a substitute for authorization.
+
+
+### Isolated AD acceptance (0.14)
+
+The automated wire test uses a loopback TLS listener with temporary synthetic
+certificates and a minimal LDAP protocol fixture. It exercises the real
+ldap3 client (no mocked bind/search), including wrong password, missing role,
+duplicate and mismatched entries, untrusted certificate and wrong hostname.
+It is not a real Active Directory server and cannot prove AD compatibility.
+
+On an explicitly authorized isolated AD test domain, create synthetic accounts
+with direct membership in the configured groups. Install the trusted CA and
+private auth configuration, then run each role independently:
+
+```sh
+python scripts/check_ad_lab.py --auth-config private/config/auth.json --confirm-isolated-lab --expect-role collector
+python scripts/check_ad_lab.py --auth-config private/config/auth.json --confirm-isolated-lab --expect-role viewer
+python scripts/check_ad_lab.py --auth-config private/config/auth.json --confirm-isolated-lab --expect-role auditor
+python scripts/check_ad_lab.py --auth-config private/config/auth.json --confirm-isolated-lab --expect-role admin
+python scripts/check_ad_lab.py --auth-config private/config/auth.json --confirm-isolated-lab --expect-denied
+```
+
+The check prompts interactively and prints only pass/fail, never passwords,
+account names, hosts or group names. It performs only bind/search/unbind, no
+directory writes. A denied check alone is not proof of correct access policy:
+first verify positive sign-in and use valid credentials for an unassigned
+synthetic user (do not deliberately trigger lockout policies). Confirm the web
+role boundaries, certificate hostname/trust, actual tablet camera/GPS and
+backup/restore separately. Record only sanitized outcomes in issue #4.
