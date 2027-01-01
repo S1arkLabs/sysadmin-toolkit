@@ -43,6 +43,13 @@ class WebTests(unittest.TestCase):
         with self.client.get("/static/inventory.js") as response:
             self.assertEqual(response.status_code, 200)
 
+    def test_dashboard_honors_configured_ocr_language(self):
+        from sysadmin_toolkit.web import create_app
+        for lang in ("eng", "eng+rus", "rus"):
+            with self.subTest(lang=lang):
+                page=create_app(self.db,ocr_lang=lang).test_client().get("/")
+                self.assertRegex(page.data,rb'<option value="'+lang.encode()+rb'"\s+selected>')
+
     def test_reject_external_host(self):
         self.assertEqual(self.client.get("/", headers={"Host": "example.test"}).status_code, 400)
 

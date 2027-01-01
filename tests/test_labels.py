@@ -1,6 +1,7 @@
 """Synthetic label tests; no workplace assets, identifiers or photos."""
 import importlib.util
 import shutil
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
@@ -38,6 +39,66 @@ class LabelTests(unittest.TestCase):
         self.assertIn("MFG YR 2020",result["description"])
         self.assertIn("Express Service Code",result["description"])
         self.assertEqual(classify_label(w),"server")
+
+    def test_russian_label_fields_and_exact_script(self):
+        from sysadmin_toolkit.vision import match_photo
+        w=words("Системный блок", "Изготовитель: Пример", "Модель: ДЕМО-42",
+                "Инв. № INV-00042", "Зав. № АБ-0012", "МАС-адрес: 020000000012",
+                "Дата производства: 09/2022", "Диагональ: 24", "Сделано в России")
+        result=extract_label_fields(w)
+        self.assertEqual(result["asset_id"],"INV-00042")
+        self.assertEqual(result["manufacturer"],"Пример")
+        self.assertEqual(result["model"],"ДЕМО-42")
+        self.assertEqual(result["mac_addresses"],"02:00:00:00:00:12")
+        self.assertIn("Дата производства: 09/2022",result["description"])
+        self.assertIn("Диагональ: 24",result["description"])
+        self.assertIn("Сделано в России",result["description"])
+        self.assertEqual(serial_candidates(w,80),["АБ-0012"])
+        self.assertEqual(classify_label(w),"computer")
+        inventory=[{"asset_id":"DEMO-1","serial_number":"AБ-0012"},
+                   {"asset_id":"DEMO-2","serial_number":"АБ-0012"}]
+        self.assertEqual(match_photo(w,inventory)["candidate_asset_ids"],["DEMO-2"])
+
+    def test_russian_abbreviations_and_unlabeled_numbers(self):
+        for prefix in ("Серийный номер:","Сер. №", "Заводской №", "Зав. номер:"):
+            with self.subTest(prefix=prefix):
+                self.assertEqual(serial_candidates(words(prefix+" 00001234"),80),["00001234"])
+        for prefix in ("Инвентарный номер:","Инвентарный номер", "Инвентарный №", "Инв. №", "Инв №"):
+            with self.subTest(prefix=prefix):
+                self.assertEqual(extract_label_fields(words(prefix+" 00001234"))["asset_id"],"00001234")
+        for line in ("№ 123456", "Серийный номер", "Serial number", "S/N: DEMO@123", "Сер. № АБ-12@34", "Сер. № ? 123456"):
+            with self.subTest(line=line):
+                self.assertEqual(serial_candidates(words(line),80),[])
+        self.assertEqual(extract_label_fields(words("№ 123456"))["asset_id"],"")
+        self.assertEqual(extract_label_fields(words("Инв. № ИНВ-001"))["asset_id"],"")
+        self.assertEqual(serial_candidates(words("Сер. №00001234"),80),["00001234"])
+
+    def test_russian_credential_lines_are_not_searchable(self):
+        from sysadmin_toolkit.vision import match_photo
+        w=words("Логин: DEMO-LOGIN", "Пароль: DEMO-SECRET", "Ключ сети: DEMO-KEY",
+                "ПИН код: 123456", "Имя пользователя: DEMO-USER", "Пароль: S/N: DEMO-SECRET",
+                "Сер. № 00001234")
+        result=match_photo(w,[{"asset_id":"DEMO-SECRET"}])
+        self.assertEqual(result["serial_candidates"],["00001234"])
+        self.assertEqual(result["candidate_asset_ids"],[])
+        self.assertNotIn("DEMO-",result["ocr_text"])
+        self.assertEqual(serial_candidates(w,80),["00001234"])
+
+    @unittest.skipUnless(PIL and shutil.which("tesseract"),"Pillow/Tesseract required")
+    def test_real_bilingual_ocr(self):
+        from PIL import ImageFont
+        from training.benchmark_labels import draw_label
+        available=subprocess.run(["tesseract","--list-langs"],capture_output=True,text=True,check=True).stdout.splitlines()
+        if "rus" not in available: self.skipTest("Russian traineddata unavailable")
+        try: font=ImageFont.truetype("DejaVuSans.ttf",36)
+        except OSError: self.skipTest("DejaVu Sans font unavailable")
+        image=draw_label(("Сервер","Серийный номер: 870123456","Инвентарный номер: 00012345"),font.path)
+        with tempfile.TemporaryDirectory() as d:
+            path=Path(d)/"label.png"; image.save(path)
+            w=recognize_label(path,lang="eng+rus")
+            self.assertEqual(serial_candidates(w,80),["870123456"])
+            self.assertEqual(extract_label_fields(w)["asset_id"],"00012345")
+            self.assertEqual(classify_label(w),"server")
 
     def test_orthogonal_metadata_enrichment_is_conservative(self):
         from sysadmin_toolkit.vision import _enrich_rotations

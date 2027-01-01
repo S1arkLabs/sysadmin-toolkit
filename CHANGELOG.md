@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.16.0 (development) — bilingual label recognition
+
+- Recognize Russian abbreviations for explicitly labeled serial and inventory numbers; preserve leading zeroes and serial scripts.
+- Filter Russian credential labels, support Russian technical descriptions and MAC-address markers.
+- Separate Russian/mixed-language synthetic benchmark and actual bilingual OCR CI; English dataset unchanged.
+- Dashboard honors configured OCR language. Inventory asset IDs still use the existing ASCII registry format.
+
 ## 0.15.0 (development) — reproducible OCR benchmark
 
 - Deterministic fictional label benchmark covering rotation, skew, blur, contrast, compression and conflicting identities.
