@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.17.0 (development) — reviewed dataset acquisition
+
+- Deterministic Open Images shortlist with no automatic approvals.
+- Offline conversion of reviewed JPEGs and bounding boxes to the existing COCO training contract, with attribution, hash and split validation.
+- Synthetic import integration tests; no real corpus or model weights downloaded, trained or published.
+
 ## 0.16.0 (development) — bilingual label recognition
 
 - Recognize Russian abbreviations for explicitly labeled serial and inventory numbers; preserve leading zeroes and serial scripts.

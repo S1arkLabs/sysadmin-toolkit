@@ -1,0 +1,98 @@
+"""Synthetic import fixtures; no downloaded photographs or actual Open Images IDs."""
+import csv
+import importlib.util
+import json
+import tempfile
+import unittest
+from pathlib import Path
+
+from sysadmin_toolkit.openimages import convert, shortlist, UPSTREAM
+from sysadmin_toolkit.model_manifest import sha256_file
+from sysadmin_toolkit.dataset import validate_dataset
+
+
+@unittest.skipUnless(importlib.util.find_spec("PIL"), "Pillow unavailable")
+class ImportTests(unittest.TestCase):
+    def setUp(self):
+        from PIL import Image
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name)
+        self.out = self.root/"output"
+        self.review = self.root/"review.csv"
+        self.mapping = self.root/"mapping.json"
+        self.mapping.write_text(json.dumps({"/m/synthetic_laptop":"laptop"}))
+        self.approved = []
+        for i, (split, upstream) in enumerate(UPSTREAM.items(),1):
+            directory=self.root/upstream; (directory/"images").mkdir(parents=True)
+            ident=f"{i:016x}"
+            file=directory/"images"/(ident+".jpg")
+            Image.new("RGB",(80,60),(i*50,100,100)).save(file)
+            self.approved.append(dict(image_id=ident,split=split,source_group=f"test-{split}",sha256=sha256_file(file),license_id="CC-BY-2.0",approved="yes"))
+            self.write(directory/"metadata.csv",[dict(ImageID=ident,Author="Synthetic fixture",OriginalLandingURL="https://example.invalid/synthetic",License="https://creativecommons.org/licenses/by/2.0/",Title="Fixture")])
+            self.write(directory/"boxes.csv",[dict(ImageID=ident,LabelName="/m/synthetic_laptop",Confidence="1",XMin="0.25",XMax="0.75",YMin="0.25",YMax="0.75",IsGroupOf="0",IsDepiction="0",IsInside="0")])
+        self.write(self.review,self.approved)
+    def tearDown(self): self.tmp.cleanup()
+    def write(self,path,records):
+        with path.open("w",encoding="utf-8",newline="") as handle:
+            writer=csv.DictWriter(handle,fieldnames=list(records[0]));writer.writeheader();writer.writerows(records)
+    def modify(self,path,key,value):
+        with path.open(newline="",encoding="utf-8") as handle: records=list(csv.DictReader(handle))
+        records[0][key]=value;self.write(path,records)
+    def run_import(self): return convert(self.root,self.review,self.mapping,self.out)
+    def test_complete_reproducible_export_and_attribution(self):
+        audit=self.run_import()
+        self.assertEqual(audit,validate_dataset(self.out))
+        self.assertEqual(audit["classes"],["laptop"])
+        self.assertEqual(audit["counts"]["val"]["objects"],{"laptop":1})
+        data=json.loads((self.out/"annotations/instances_val2017.json").read_text())
+        self.assertEqual(data["annotations"][0]["bbox"],[20,15,40,30])
+        self.assertEqual(data["annotations"][0]["area"],1200)
+        attribution=json.loads((self.out/"attribution.json").read_text())
+        self.assertEqual(len(attribution["images"]),3)
+        self.assertEqual(attribution["annotation_license"],"CC-BY-4.0")
+        self.assertEqual(sha256_file(self.out/"val2017"/"0000000000000002.jpg"),self.approved[1]["sha256"])
+        with self.assertRaisesRegex(ValueError,"new directory"): self.run_import()
+        second=convert(self.root,self.review,self.mapping,self.root/"second")
+        self.assertEqual(audit,second)
+    def test_shortlist_is_deterministic_and_never_approved(self):
+        first=self.root/"shortlist.csv"; second=self.root/"shortlist2.csv"
+        result=shortlist(self.root,self.mapping,first,per_class=1)
+        self.assertEqual(result,{"candidates":3,"approved":0,"by_split":{"train":1,"val":1,"test":1}})
+        shortlist(self.root,self.mapping,second,per_class=1)
+        self.assertEqual(first.read_bytes(),second.read_bytes())
+        with first.open(newline="",encoding="utf-8") as handle:
+            self.assertTrue(all(r["approved"]=="no" and not r["sha256"] and not r["source_group"] for r in csv.DictReader(handle)))
+        with self.assertRaisesRegex(ValueError,"unapproved"):convert(self.root,first,self.mapping,self.out)
+
+    def test_unapproved_is_rejected(self):
+        self.modify(self.review,"approved","no")
+        with self.assertRaisesRegex(ValueError,"unapproved"):self.run_import()
+        self.assertFalse(self.out.exists())
+    def test_hash_mismatch(self):
+        self.modify(self.review,"sha256","a"*64)
+        with self.assertRaisesRegex(ValueError,"SHA-256 mismatch"):self.run_import()
+        self.assertFalse(self.out.exists())
+    def test_metadata_license_mismatch(self):
+        self.modify(self.root/"test/metadata.csv","License","https://creativecommons.org/licenses/by-nc/2.0/")
+        with self.assertRaisesRegex(ValueError,"unlicensed"):self.run_import()
+        self.assertFalse(self.out.exists())
+    def test_source_group_leakage(self):
+        self.approved[2]["source_group"]=self.approved[0]["source_group"];self.write(self.review,self.approved)
+        with self.assertRaisesRegex(ValueError,"crosses splits"):self.run_import()
+    def test_target_group_rejected_instead_of_silently_removed(self):
+        self.modify(self.root/"test/boxes.csv","IsGroupOf","1")
+        with self.assertRaisesRegex(ValueError,"unsupported target"):self.run_import()
+        self.assertFalse(self.out.exists())
+    def test_invalid_box(self):
+        self.modify(self.root/"test/boxes.csv","XMax","nan")
+        with self.assertRaisesRegex(ValueError,"normalized bounding box"):self.run_import()
+    def test_duplicate_mapping_rejected(self):
+        self.mapping.write_text('{"/m/synthetic_laptop":"laptop","/m/synthetic_laptop":"desk"}')
+        with self.assertRaisesRegex(ValueError,"Duplicate class mapping"):self.run_import()
+    def test_unapproved_images_are_not_copied(self):
+        from PIL import Image
+        Image.new("RGB",(80,60),"red").save(self.root/"train/images/ffffffffffffffff.jpg")
+        self.run_import()
+        self.assertEqual(len(list((self.out/"train2017").iterdir())),1)
+
+if __name__ == "__main__": unittest.main()
