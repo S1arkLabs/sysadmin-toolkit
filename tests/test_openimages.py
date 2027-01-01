@@ -2,6 +2,7 @@
 import csv
 import importlib.util
 import json
+import shutil
 import tempfile
 import unittest
 from pathlib import Path
@@ -63,6 +64,15 @@ class ImportTests(unittest.TestCase):
         with first.open(newline="",encoding="utf-8") as handle:
             self.assertTrue(all(r["approved"]=="no" and not r["sha256"] and not r["source_group"] for r in csv.DictReader(handle)))
         with self.assertRaisesRegex(ValueError,"unapproved"):convert(self.root,first,self.mapping,self.out)
+
+    def test_shortlist_selected_splits_without_training_metadata(self):
+        shutil.rmtree(self.root / "train")
+        result=shortlist(self.root,self.mapping,self.root/"heldout.csv",per_class=1,splits=("test","val"))
+        self.assertEqual(result,{"candidates":2,"approved":0,"by_split":{"val":1,"test":1}})
+        with self.assertRaisesRegex(ValueError,"distinct supported splits"):
+            shortlist(self.root,self.mapping,self.root/"invalid.csv",splits=("val","val"))
+        with self.assertRaisesRegex(ValueError,"distinct supported splits"):
+            shortlist(self.root,self.mapping,self.root/"invalid.csv",splits=())
 
     def test_review_packet_uses_verified_metadata_and_exact_hash(self):
         from sysadmin_toolkit.review_packet import collect_candidates, make_packet
