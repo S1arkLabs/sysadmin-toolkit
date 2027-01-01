@@ -122,6 +122,44 @@ remain private. It has been exercised on generated fixtures, not a downloaded
 Open Images corpus. Dataset selection, actual rights review, GPU training and
 independent evaluation are still required.
 
+## Cross-split similarity preflight (0.18 development)
+
+Exact byte duplicates and source group leakage are already rejected by the
+COCO validator. An additional local check looks for resized/recompressed or
+visually similar images across splits using 64-bit grayscale difference hashes.
+A Hamming distance of at most four is a candidate for review, not proof of
+same identity. Crops, rotations, different viewpoints and lookalike devices may
+be missed or overflagged; maintain conservative physical-device group IDs.
+The screen is bounded (default two million candidate comparisons and 5,000
+pairs); if incomplete, the training runner refuses to start.
+
+```sh
+python scripts/audit_inventory_duplicates.py private/inventory-coco \
+  --output private/duplicate-audit.json
+```
+
+Keep the report private. If pairs describe the same physical asset/source photo,
+remove or regroup them and rerun dataset validation and the scan. For pairs
+that genuinely depict independent assets, document every decision in a private
+JSON file with the exact report dataset SHA-256, e.g.:
+
+```json
+{
+  "schema": 1,
+  "dataset_sha256": "COPY_FROM_REPORT",
+  "distinct": [{"id": "COPY_PAIR_ID_FROM_REPORT", "reason": "Verified separate source photos and physical objects"}]
+}
+```
+
+Pass `--duplicate-review private/duplicate-review.json` to the trainer, or set
+`DUPLICATE_REVIEW` in the Kaggle notebook. The trainer recomputes the scan;
+stale/incomplete reviews and scans are rejected before creating an output
+directory. When no candidates exist, no review is needed. If limits are hit,
+reduce collision-heavy inputs or use explicitly increased limits in both the
+CLI and trainer (`--duplicate-max-comparisons`, `--duplicate-max-pairs`).
+The audit and review are saved with the private training outputs. This is a
+leakage screening tool, not a guarantee of independent real-world examples.
+
 ## Kaggle training
 
 Import [the notebook](../training/kaggle_inventory.ipynb) into Kaggle Notebooks,
