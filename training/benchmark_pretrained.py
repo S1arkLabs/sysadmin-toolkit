@@ -31,6 +31,47 @@ FILES = ("config.json", "model.safetensors", "preprocessor_config.json",
          "added_tokens.json", "vocab.txt")
 
 
+def prompt_spans(classes):
+    """Build a single caption and exact character ranges, excluding punctuation."""
+    if not classes or len(set(classes)) != len(classes) or any(k not in PROMPTS for k in classes):
+        raise InputError("Expected distinct supported classes")
+    parts, spans, cursor = [], {}, 0
+    for kind in classes:
+        phrase = PROMPTS[kind]
+        spans[kind] = (cursor, cursor + len(phrase)-1)
+        parts.append(phrase)
+        cursor += len(phrase)+1
+    return " ".join(parts), spans
+
+
+def token_spans(offsets, spans):
+    """Map strictly interior non-special tokens to their named phrase."""
+    result = {}
+    for kind, (start, end) in spans.items():
+        indexes = [i for i, (left,right) in enumerate(offsets)
+                   if start <= left < right <= end]
+        if not indexes:
+            raise InputError("Caption phrase has no aligned tokens")
+        result[kind] = indexes
+    return result
+
+
+def choose_labels(scores, classes):
+    """One best label per query; report score margin, not calibrated confidence."""
+    if not classes or any(len(row) != len(classes) for row in scores):
+        raise InputError("Invalid class score matrix")
+    result = []
+    for row in scores:
+        if not all(math.isfinite(x) and 0 <= x <= 1 for x in row):
+            result.append(None)
+            continue
+        order = sorted(range(len(row)), key=lambda i: -row[i])
+        i = order[0]
+        margin = row[i]-row[order[1]] if len(order)>1 else None
+        result.append((classes[i], row[i], margin))
+    return result
+
+
 def decode(boxes, scores, width, height, *, threshold):
     """Normalized center-format boxes to clipped pixels, same-class NMS."""
     if not math.isfinite(threshold) or not 0 < threshold <= 1:
@@ -62,7 +103,10 @@ def decode(boxes, scores, width, height, *, threshold):
 
 
 class GroundingDetector:
-    def __init__(self, directory, device):
+    def __init__(self, directory, device, strategy="combined"):
+        if strategy not in ("combined", "sequential"):
+            raise InputError("Invalid prompt strategy")
+        self.strategy = strategy
         directory = Path(directory).resolve(strict=True)
         for file in FILES:
             if not (directory / file).is_file():
@@ -89,7 +133,7 @@ class GroundingDetector:
                            "snapshot_sha256": {f: sha256_file(directory/f)
                                                for f in FILES if f != "model.safetensors"},
                            "transformers": transformers.__version__, "torch": str(torch.__version__),
-                           "device": device,
+                           "device": device, "strategy": strategy,
                            "hardware": torch.cuda.get_device_name(0) if device == "cuda" else "CPU"}
 
     def detect(self, path, classes, threshold):
@@ -101,6 +145,8 @@ class GroundingDetector:
             if source.width * source.height > 40_000_000:
                 raise InputError("Image too large")
             image = ImageOps.exif_transpose(source).convert("RGB")
+        if self.strategy == "combined":
+            return self.detect_combined(image, classes, threshold)
         result = []
         # One prompt per class avoids fuzzy mapping of decoded text labels.
         # This is deliberately a conservative benchmark, not an optimized runtime.
@@ -115,13 +161,68 @@ class GroundingDetector:
         return result
 
 
+    def detect_combined(self, image, classes, threshold):
+        caption, spans = prompt_spans(classes)
+        # Re-tokenize with offsets and require exact ID equality with the processor.
+        tokens = self.processor.tokenizer(caption, return_offsets_mapping=True, return_tensors="pt")
+        inputs = self.processor(images=image, text=caption, return_tensors="pt")
+        if not self.torch.equal(tokens["input_ids"], inputs["input_ids"]):
+            raise InputError("Processor and tokenizer caption IDs differ")
+        indexes = token_spans(tokens["offset_mapping"][0].tolist(), spans)
+        inputs = inputs.to(self.device)
+        with self.torch.inference_mode():
+            output = self.model(**inputs)
+            probabilities = output.logits[0].sigmoid()
+            if max(i for ids in indexes.values() for i in ids) >= probabilities.shape[-1]:
+                raise InputError("Caption tokens exceed model output")
+            # Mean of phrase tokens avoids a single generic word dominating.
+            matrix = self.torch.stack([probabilities[:, indexes[k]].mean(dim=1)
+                                       for k in classes], dim=1).cpu().tolist()
+            boxes = output.pred_boxes[0].cpu().tolist()
+        labels = choose_labels(matrix, classes)
+        candidates = []
+        for box, label in zip(boxes, labels):
+            if label is None:
+                continue
+            kind, score, margin = label
+            for item in decode([box], [score], *image.size, threshold=threshold):
+                candidates.append({**item, "kind": kind, "score_margin": margin})
+        # Cross-category NMS for mutually exclusive asset types. Real overlapping
+        # objects may be suppressed; this is evaluated, not assumed correct.
+        kept = []
+        for item in sorted(candidates, key=lambda x: -x["score"]):
+            if all(intersection_over_union(item["box"], p["box"]) <= .45 for p in kept):
+                kept.append(item)
+            if len(kept) == 100:
+                break
+        return kept
+
+
+def operating_counts(ground_truth, predictions, classes, threshold):
+    """Greedy score-ordered one-to-one class/IoU=.5 matching, including misses."""
+    result = {k: {"tp": 0, "fp": 0, "fn": 0} for k in classes}
+    for kind in classes:
+        remaining = [g["box"] for g in ground_truth if g["kind"] == kind]
+        selected = sorted((p for p in predictions if p["kind"] == kind and p["score"] >= threshold),
+                          key=lambda p: -p["score"])
+        for prediction in selected:
+            overlaps = [intersection_over_union(prediction["box"], box) for box in remaining]
+            if overlaps and max(overlaps) >= .5:
+                result[kind]["tp"] += 1
+                remaining.pop(overlaps.index(max(overlaps)))
+            else:
+                result[kind]["fp"] += 1
+        result[kind]["fn"] = len(remaining)
+    return result
+
+
 def timings(samples):
     ordered = sorted(samples)
     return {"median_seconds": statistics.median(ordered),
             "p95_seconds": ordered[math.ceil(.95*len(ordered))-1]}
 
 
-def evaluate(dataset, detector, *, threshold=.25, duplicate_review=None, synthetic_smoke=False):
+def evaluate(dataset, detector, *, threshold=.25, operating_threshold=.5, duplicate_review=None, synthetic_smoke=False):
     from pycocotools.coco import COCO
     from pycocotools.cocoeval import COCOeval
     root = Path(dataset)
@@ -134,12 +235,24 @@ def evaluate(dataset, detector, *, threshold=.25, duplicate_review=None, synthet
     verify_review(report, duplicate_review)
     classes = audit["classes"]
     coco = COCO(str(root/"annotations/instances_test2017.json"))
+    if not 0 < threshold <= operating_threshold <= 1:
+        raise InputError("Operating threshold must be at least the minimum score")
     predictions, seconds = [], []
+    counts = {k: {"tp": 0, "fp": 0, "fn": 0} for k in classes}
+    abstained_images = 0
     for image_id in coco.getImgIds():
         item = coco.loadImgs([image_id])[0]
         start = time.perf_counter()
         detections = detector.detect(root/"test2017"/item["file_name"], classes, threshold)
         seconds.append(time.perf_counter()-start)
+        truth = []
+        for ann in coco.loadAnns(coco.getAnnIds(imgIds=[image_id])):
+            x,y,w,h = ann["bbox"]
+            truth.append({"kind": classes[ann["category_id"]-1], "box": [x,y,x+w,y+h]})
+        for kind, values in operating_counts(truth, detections, classes, operating_threshold).items():
+            for key, value in values.items():
+                counts[kind][key] += value
+        abstained_images += not any(d["score"] >= operating_threshold for d in detections)
         for det in detections:
             x,y,r,b = det["box"]
             predictions.append({"image_id": image_id, "category_id": classes.index(det["kind"])+1,
@@ -165,6 +278,8 @@ def evaluate(dataset, detector, *, threshold=.25, duplicate_review=None, synthet
             "test_images": len(seconds), "predictions": len(predictions), "minimum_score": threshold,
             "mAP_50_95": float(evaluator.stats[0]), "mAP_50": float(evaluator.stats[1]),
             "mAP_75": float(evaluator.stats[2]), "class_mAP_50_95": per_class,
+            "operating_threshold": operating_threshold, "operating_counts_iou50": counts,
+            "no_detection_images": abstained_images,
             "synthetic_smoke": synthetic_smoke, "review_required": True}
 
 
@@ -178,16 +293,20 @@ def main():
     parser.add_argument("--synthetic-smoke", action="store_true")
     parser.add_argument("--duplicate-review", type=Path)
     parser.add_argument("--threshold", type=float, default=.25)
+    parser.add_argument("--operating-threshold", type=float, default=.5)
+    parser.add_argument("--strategy", choices=("combined","sequential"), default="combined")
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
     if not math.isfinite(args.threshold) or not 0 < args.threshold <= 1:
         parser.error("Threshold must be in (0, 1]")
+    if not args.smoke and not args.threshold <= args.operating_threshold <= 1:
+        parser.error("Operating threshold must be between minimum score and 1")
     if args.smoke and (args.synthetic_smoke or args.duplicate_review):
         parser.error("Dataset flags require --dataset")
     if args.output.exists():
         parser.error("Output already exists")
     start = time.perf_counter()
-    detector = GroundingDetector(args.model_dir, args.device)
+    detector = GroundingDetector(args.model_dir, args.device, args.strategy)
     load_seconds = time.perf_counter()-start
     if args.smoke:
         classes = list(PROMPTS)
@@ -201,6 +320,7 @@ def main():
     else:
         review = json.loads(args.duplicate_review.read_text(encoding="utf-8")) if args.duplicate_review else None
         result = evaluate(args.dataset, detector, threshold=args.threshold,
+                          operating_threshold=args.operating_threshold,
                           duplicate_review=review, synthetic_smoke=args.synthetic_smoke)
     result["model_load_seconds"] = load_seconds
     with args.output.open("x", encoding="utf-8") as file:

@@ -35,7 +35,19 @@ python training/benchmark_pretrained.py --model-dir models/grounding-dino-tiny -
 
 Use `--device cpu` without CUDA. Create the private reports directory first.
 The smoke uses the existing CC0 workspace image (attribution in detection.md)
-and all 12 supported prompts. It measures execution and timing, not accuracy.
+and all 12 supported prompts. The first sequential run on a Tesla T4
+(Transformers 4.57.6, PyTorch 2.11.0+cu130) took 17.82 s for one image
+including all twelve prompts, plus 60.00 s model loading. It returned 21
+candidates, including keyboard and mouse (scores ~0.907 and ~0.906), but
+assigned overlapping incorrect equipment types to the drawing tablet.
+It measures execution and timing, not accuracy.
+
+The new experimental default uses a single combined caption, exact token
+offset alignment, mean phrase-token scores, one best class per query and
+cross-class NMS. The report includes the top-two score gap (not calibrated).
+Use `--strategy sequential` for the previous baseline; compare on the same
+image and hardware. The combined approach may suppress genuinely overlapping
+objects or favor particular prompts. It needs real validation.
 Never extrapolate from one image. No corporate data belongs in Kaggle or GitHub.
 
 ## Independent benchmark
@@ -59,8 +71,10 @@ sensitive to score truncation; use the same low cutoff for comparison and
 report per-class AP, false positives/abstentions at the operating point, and
 latency on the same hardware. The pretrained runner reports per-class AP,
 prediction count, median/p95 end-to-end inference time and model provenance.
-Each category uses a distinct text prompt; scores are not calibrated and
-overlapping different classes can be ambiguous. Inference is sequential
-per prompt, so latency is conservative. This experiment is not yet a
+It also records per-class TP/FP/FN using score-ordered one-to-one matching
+at IoU 0.5 and a fixed `--operating-threshold` (default 0.5), plus images
+with no detections at that threshold. These counts require complete annotations,
+including negatives; do not treat unannotated objects as confirmed false positives.
+Scores are not calibrated and overlapping classes can be ambiguous. This experiment is not yet a
 deployment recommendation; validate precision, latency and network isolation
 before changing the default backend.
