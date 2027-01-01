@@ -81,8 +81,8 @@ def main():
     checkpoint=select_checkpoint(output/"checkpoints"/"s1ark-inventory", synthetic_smoke=args.synthetic_smoke)
     print(f"Export checkpoint: {checkpoint.name}", flush=True)
     model=output/"inventory.onnx"
-    subprocess.run([sys.executable,str(repo/"tools/export_onnx.py"),"-f",exp,"-c",str(checkpoint),
-                    "--output-name",str(model),"--no-onnxsim"],cwd=repo,env=env,check=True)
+    subprocess.run([sys.executable,str(ROOT/"training/export_model.py"),"--experiment",exp,
+                    "--checkpoint",str(checkpoint),"--output",str(model)],cwd=repo,env=env,check=True)
     manifest=output/"manifest.json"
     payload=create_manifest(model,"s1ark-inventory-yolox-tiny",audit["classes"],dataset_sha256=audit["dataset_sha256"])
     payload.update(synthetic_smoke=args.synthetic_smoke, export_checkpoint=checkpoint.name, duplicate_scan_algorithm=duplicate_report["algorithm"],duplicate_scan_threshold=duplicate_report["threshold"],
