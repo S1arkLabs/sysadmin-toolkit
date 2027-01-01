@@ -64,6 +64,69 @@ class ImportTests(unittest.TestCase):
             self.assertTrue(all(r["approved"]=="no" and not r["sha256"] and not r["source_group"] for r in csv.DictReader(handle)))
         with self.assertRaisesRegex(ValueError,"unapproved"):convert(self.root,first,self.mapping,self.out)
 
+    def test_review_packet_uses_verified_metadata_and_exact_hash(self):
+        from sysadmin_toolkit.review_packet import collect_candidates, make_packet
+        candidate = self.root / "candidates.csv"
+        shortlist(self.root, self.mapping, candidate)
+        records = collect_candidates(self.root, candidate, self.mapping, offset=1, limit=1)
+        self.assertEqual(len(records), 1)
+        self.assertEqual(records[0]["split"], "val")
+        self.assertEqual(records[0]["sha256"], self.approved[1]["sha256"])
+        self.assertEqual(records[0]["classes"], ["laptop"])
+        self.assertTrue(records[0]["preview"] and records[0]["overlay"])
+        packet = self.root / "packet.html"
+        result = make_packet(self.root, candidate, self.mapping, packet)
+        self.assertEqual(result["approved"], 0)
+        self.assertIn("Content-Security-Policy", packet.read_text())
+        self.assertIn("no people, private labels", packet.read_text())
+        with self.assertRaises(FileExistsError):
+            make_packet(self.root, candidate, self.mapping, packet)
+
+    def test_review_packet_escapes_untrusted_metadata(self):
+        from sysadmin_toolkit.review_packet import render_packet
+        text = render_packet([{"creator": "</script><script>alert(1)</script>"}])
+        self.assertNotIn("</script><script>alert(1)", text)
+        self.assertIn(r"\u003c/script\u003e", text)
+
+    def test_review_packet_rejects_missing_or_already_reviewed_candidates(self):
+        from sysadmin_toolkit.review_packet import collect_candidates
+        candidate = self.root / "candidates.csv"
+        shortlist(self.root, self.mapping, candidate)
+        with self.assertRaisesRegex(ValueError, "unapproved"):
+            collect_candidates(self.root, self.review, self.mapping)
+        (self.root / "test/images/0000000000000003.jpg").unlink()
+        with self.assertRaisesRegex(ValueError, "Missing or invalid candidate"):
+            collect_candidates(self.root, candidate, self.mapping)
+
+    def test_merge_approved_batches_and_reject_cross_batch_leakage(self):
+        from sysadmin_toolkit.review_packet import merge_approved_batches
+        a, b = self.root / "a.csv", self.root / "b.csv"
+        self.write(a, self.approved[:1])
+        self.write(b, self.approved[1:])
+        output = self.root / "merged.csv"
+        summary = merge_approved_batches([a, b], output)
+        self.assertEqual(summary["approved"], 3)
+        self.assertEqual(convert(self.root, output, self.mapping, self.out)["classes"], ["laptop"])
+        self.approved[1]["source_group"] = self.approved[0]["source_group"]
+        self.write(b, self.approved[1:])
+        invalid = self.root / "invalid.csv"
+        with self.assertRaisesRegex(ValueError, "crosses splits"):
+            merge_approved_batches([a, b], invalid)
+        self.assertFalse(invalid.exists())
+
+    def test_exact_mapping_resolver_never_guesses_equivalent_classes(self):
+        from scripts.make_openimages_mapping import resolve_mapping
+        path = self.root / "classes.csv"
+        path.write_text("/m/test_chair,Chair\n/m/test_tv,Television\n/m/test_monitor,Computer monitor\n")
+        self.assertEqual(resolve_mapping(path, ["chair", "monitor"]),
+                         {"/m/test_chair": "chair", "/m/test_monitor": "monitor"})
+        path.write_text("/m/test_tv,Television\n")
+        with self.assertRaisesRegex(ValueError, "missing or ambiguous"):
+            resolve_mapping(path, ["monitor"])
+        path.write_text("/m/a,Computer monitor\n/m/b,Computer monitor\n")
+        with self.assertRaisesRegex(ValueError, "missing or ambiguous"):
+            resolve_mapping(path, ["monitor"])
+
     def test_unapproved_is_rejected(self):
         self.modify(self.review,"approved","no")
         with self.assertRaisesRegex(ValueError,"unapproved"):self.run_import()

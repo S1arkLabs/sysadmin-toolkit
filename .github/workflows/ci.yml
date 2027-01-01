@@ -83,3 +83,4 @@ jobs:
       - run: python -m pip install ".[web,auth,labels]" playwright
       - run: python -m playwright install --with-deps chromium
       - run: python scripts/check_offline_browser.py
+      - run: python scripts/check_review_browser.py

@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.22.0 (development) — offline visual dataset review
+
+- Resolve exact Open Images boxable class names from the official CSV without guessed MIDs.
+- Private self-contained HTML packets with candidate previews, bounding boxes, source metadata and exact image hashes.
+- Explicit license, privacy and annotation review with no automatic approvals; CSV batch merging checks cross-split groups.
+- End-to-end synthetic GPU smoke completed on T4 in the previous version (three epochs, validated ONNX, eight held-out images, AP=0); real-data quality remains unverified.
+
 ## 0.21.0 (development) — public ONNX export API
 
 - Replace the removed upstream private PyTorch ONNX exporter with a fixed-shape public export call.
