@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.15.0 (development) — reproducible OCR benchmark
+
+- Deterministic fictional label benchmark covering rotation, skew, blur, contrast, compression and conflicting identities.
+- Bounded deskew fallback for weak OCR evidence, with source-coordinate mapping.
+- Record per-field accuracy, abstentions, safety checks and latency; synthetic development results are not production accuracy.
+
 ## 0.14.0 (development) — LDAPS integration verification
 
 - Verify both returned AD account name and UPN, rejecting mismatched or ambiguous directory results.

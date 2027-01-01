@@ -84,3 +84,46 @@ Install optional local barcode support with `python -m pip install ".[web,labels
 Multiple explicitly labeled MAC addresses are normalized to colon-separated uppercase form and stored separated by semicolons. Service Tag is an explicit serial candidate; Express Service Code and manufacturing date are descriptive fields, not alternative asset IDs. No public model lookup or network service is required. ONNX Runtime telemetry is explicitly disabled before inference session creation; deployment should also enforce network egress restrictions.
 
 The tests use generated codes, fictional label text and the synthetic sample rotated at right angles. No corporate photographs or real serial/MAC data are included.
+
+## Reproducible synthetic OCR benchmark (0.15 development)
+
+Install Pillow (`python -m pip install ".[web]"`), local Tesseract with English
+OCR data and DejaVu Sans (or pass `--font /path/to/font.ttf`). Run from the repository root:
+
+```sh
+mkdir -p reports
+python training/benchmark_labels.py --output reports/ocr-run.json
+```
+
+Use `--smoke` for a smaller subset; choose a fresh report filename on each run.
+Images are generated in a temporary directory, using fictional identifiers and
+locally administered MAC addresses. No image downloads or corporate data are
+needed. The report records engine/font versions and image hashes, per-field and
+per-condition scores, review and secret-marker checks, median and p95 latency.
+An exact score is based on normalized case/whitespace and set equality for lists;
+missing, partial, incorrect and unexpected values are counted separately.
+
+A development run on Tesseract 5.5.0 (English, no optional barcode decoder) used
+33 images, six fields per image, 149 expected-present values and 49 expected-empty
+values. Identical generated images were used before and after the deskew change:
+
+| Metric | Before | After |
+| --- | ---: | ---: |
+| Exact expected-present fields | 127/149 (85.2%) | 146/149 (98.0%) |
+| Expected-present fields on skewed images | 1/20 | 20/20 |
+| Abstentions | 22 | 3 |
+| Correct empty fields | 49/49 | 49/49 |
+| Wrong / unexpected / processing error | 0 / 0 / 0 | 0 / 0 / 0 |
+| Observed synthetic secret leaks / unsafe conflicting serial suggestion / missing review flag | 0 / 0 / 0 | 0 / 0 / 0 |
+| Approximate median / p95 latency (seconds) | 0.346 / 1.685 | 0.590 / 3.004 |
+
+Dataset SHA-256: `9ed26bd7740a9dcf64b3d286828413b7dcbb2aa60d295c592516bba4272f06a1`.
+Font SHA-256: `57f73e11f51999432bf7ab22ce55b6f945d5eca1bf824404cfa9ec2e3718c84e`.
+Timing varies by machine and load and is not an SLA. The same development set
+was used to tune the deskew fallback; this is not an independent accuracy test.
+The bounded fallback estimates small in-plane rotations and tries at most two
+extra OCR calls when orthogonal evidence is weak; it accepts improved explicit
+label evidence and maps boxes back to the upright image. Mixed orientations,
+severe perspective, Russian text, physical tablets and independent licensed
+images still need validation. This benchmark does not train a detector or
+measure object detection AP. Keep real photos and reports private.
