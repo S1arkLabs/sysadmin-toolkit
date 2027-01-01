@@ -166,14 +166,17 @@ def convert(source, review, mapping_file, output):
     return audit
 
 
-def shortlist(source, mapping_file, output, *, per_class=100, seed="s1arklabs-v1"):
+def shortlist(source, mapping_file, output, *, per_class=100, seed="s1arklabs-v1", splits=SPLITS):
     """List candidate IDs from official CSVs; never mark an item as reviewed."""
     import hashlib
     if type(per_class) is not int or not 1 <= per_class <= 10000:
         raise InputError("Per-class shortlist limit must be 1–10000")
+    if not splits or len(set(splits)) != len(splits) or any(s not in SPLITS for s in splits):
+        raise InputError("Choose distinct supported splits")
+    splits = tuple(s for s in SPLITS if s in splits)
     mapping = read_mapping(mapping_file)
     selected = []
-    for split in SPLITS:
+    for split in splits:
         upstream = Path(source)/UPSTREAM[split]
         candidates, reject = {}, set()
         for row in rows(upstream/"boxes.csv", BOX_FIELDS):
@@ -206,4 +209,4 @@ def shortlist(source, mapping_file, output, *, per_class=100, seed="s1arklabs-v1
     with Path(output).open("x",encoding="utf-8",newline="") as handle:
         writer=csv.DictWriter(handle,fieldnames=["image_id","split","source_group","sha256","license_id","approved","classes","creator","source_url"])
         writer.writeheader();writer.writerows(selected)
-    return {"candidates":len(selected),"approved":0,"by_split":{s:sum(r["split"]==s for r in selected) for s in SPLITS}}
+    return {"candidates":len(selected),"approved":0,"by_split":{s:sum(r["split"]==s for r in selected) for s in splits}}
