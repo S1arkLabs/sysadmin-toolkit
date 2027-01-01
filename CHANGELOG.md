@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.20.0 (development) — smoke export checkpoint handling
+
+- Allow final-epoch export only for explicitly synthetic smoke training when validation never selects a best checkpoint.
+- Record checkpoint selection in the model manifest and use unbuffered subprocess logs.
+- Correct the YOLOX notebook installation for preinstalled PyTorch environments.
+
 ## 0.19.0 (development) — GPU pipeline smoke fixture
 
 - Deterministic generated COCO geometry for smoke training only; no real photos.
