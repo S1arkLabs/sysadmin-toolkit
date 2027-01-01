@@ -8,15 +8,19 @@ from .core import InputError
 from .model_manifest import CUSTOM_KINDS, sha256_file
 
 SPLITS = ("train", "val", "test")
+HELDOUT_SPLITS = ("val", "test")
 LICENSES = frozenset({"CC0-1.0", "CC-BY-2.0", "CC-BY-3.0", "CC-BY-4.0", "OWN-AUTHORIZED"})
 
 
-def validate_dataset(root):
+def validate_dataset(root, *, heldout_only=False):
     root = Path(root).resolve()
+    if heldout_only and ((root / "annotations/instances_train2017.json").exists() or (root / "train2017").exists()):
+        raise InputError("Held-out-only dataset must not contain a training split")
+    splits = HELDOUT_SPLITS if heldout_only else SPLITS
     seen_hashes, seen_groups = {}, {}
     counts, classes, fingerprint = {}, None, hashlib.sha256()
     synthetic = False
-    for split in SPLITS:
+    for split in splits:
         path = root / "annotations" / f"instances_{split}2017.json"
         try:
             raw = path.read_bytes()

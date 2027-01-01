@@ -34,6 +34,21 @@ class DuplicateTests(unittest.TestCase):
         self.assertLessEqual(pair["distance"],4)
         self.assertEqual(report,scan(self.root))
         self.assertEqual(pair["id"],pair_id(pair["second"],pair["first"]))
+    def test_heldout_scan_rejects_training_and_has_separate_fingerprint(self):
+        from sysadmin_toolkit.dataset import validate_dataset
+        import shutil
+        full=scan(self.root)
+        with self.assertRaisesRegex(ValueError,"must not contain a training split"):
+            scan(self.root,heldout_only=True)
+        shutil.rmtree(self.root/"train2017")
+        (self.root/"annotations/instances_train2017.json").unlink()
+        heldout=scan(self.root,heldout_only=True)
+        self.assertTrue(heldout["complete"])
+        self.assertNotEqual(full["dataset_sha256"],heldout["dataset_sha256"])
+        self.assertEqual(heldout["dataset_sha256"],validate_dataset(self.root,heldout_only=True)["dataset_sha256"])
+        with self.assertRaisesRegex(ValueError,"train annotations"):
+            scan(self.root)
+
     def test_review_gate_is_bound_to_dataset_and_all_pairs(self):
         report=scan(self.root)
         with self.assertRaisesRegex(ValueError,"review required"):verify_review(report)

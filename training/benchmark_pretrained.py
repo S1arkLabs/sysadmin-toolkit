@@ -222,16 +222,16 @@ def timings(samples):
             "p95_seconds": ordered[math.ceil(.95*len(ordered))-1]}
 
 
-def evaluate(dataset, detector, *, threshold=.25, operating_threshold=.5, duplicate_review=None, synthetic_smoke=False, split="test"):
+def evaluate(dataset, detector, *, threshold=.25, operating_threshold=.5, duplicate_review=None, synthetic_smoke=False, split="test", heldout_only=False):
     from pycocotools.coco import COCO
     from pycocotools.cocoeval import COCOeval
     if split not in ("val", "test"):
         raise InputError("Only validation or test split can be evaluated")
     root = Path(dataset)
-    audit = validate_dataset(root)
+    audit = validate_dataset(root, heldout_only=heldout_only)
     if audit["synthetic"] != synthetic_smoke:
         raise InputError("Synthetic datasets must be explicitly opted in")
-    report = scan(root)
+    report = scan(root, heldout_only=heldout_only)
     if report["dataset_sha256"] != audit["dataset_sha256"]:
         raise InputError("Dataset changed during review")
     verify_review(report, duplicate_review)
@@ -259,7 +259,7 @@ def evaluate(dataset, detector, *, threshold=.25, operating_threshold=.5, duplic
             x,y,r,b = det["box"]
             predictions.append({"image_id": image_id, "category_id": classes.index(det["kind"])+1,
                                 "bbox": [x,y,r-x,b-y], "score": det["score"]})
-    if validate_dataset(root)["dataset_sha256"] != audit["dataset_sha256"]:
+    if validate_dataset(root, heldout_only=heldout_only)["dataset_sha256"] != audit["dataset_sha256"]:
         raise InputError("Dataset changed during evaluation")
     if predictions:
         result = coco.loadRes(predictions)
@@ -277,7 +277,7 @@ def evaluate(dataset, detector, *, threshold=.25, operating_threshold=.5, duplic
         per_class[name] = float(valid.mean()) if valid.size else None
     return {**detector.provenance, **timings(seconds), "dataset_sha256": audit["dataset_sha256"],
             "classes": classes, "prompts": {k:PROMPTS[k] for k in classes},
-            "split": split, "evaluated_images": len(seconds),
+            "split": split, "heldout_only": heldout_only, "evaluated_images": len(seconds),
             "test_images": len(seconds) if split == "test" else None, "predictions": len(predictions), "minimum_score": threshold,
             "mAP_50_95": float(evaluator.stats[0]), "mAP_50": float(evaluator.stats[1]),
             "mAP_75": float(evaluator.stats[2]), "class_mAP_50_95": per_class,
@@ -294,6 +294,7 @@ def main():
     mode.add_argument("--dataset", type=Path)
     mode.add_argument("--smoke", action="store_true", help="Only the repository's CC0 sample; no accuracy claim")
     parser.add_argument("--split",choices=("val","test"),default="test")
+    parser.add_argument("--heldout-only",action="store_true",help="Evaluate a reviewed val/test-only dataset; no training split permitted")
     parser.add_argument("--synthetic-smoke", action="store_true")
     parser.add_argument("--duplicate-review", type=Path)
     parser.add_argument("--threshold", type=float, default=.25)
@@ -305,7 +306,7 @@ def main():
         parser.error("Threshold must be in (0, 1]")
     if not args.smoke and not args.threshold <= args.operating_threshold <= 1:
         parser.error("Operating threshold must be between minimum score and 1")
-    if args.smoke and (args.synthetic_smoke or args.duplicate_review or args.split != "test"):
+    if args.smoke and (args.synthetic_smoke or args.duplicate_review or args.split != "test" or args.heldout_only):
         parser.error("Dataset flags require --dataset")
     if args.output.exists():
         parser.error("Output already exists")
@@ -325,7 +326,7 @@ def main():
         review = json.loads(args.duplicate_review.read_text(encoding="utf-8")) if args.duplicate_review else None
         result = evaluate(args.dataset, detector, threshold=args.threshold,
                           operating_threshold=args.operating_threshold,
-                          duplicate_review=review, synthetic_smoke=args.synthetic_smoke, split=args.split)
+                          duplicate_review=review, synthetic_smoke=args.synthetic_smoke, split=args.split, heldout_only=args.heldout_only)
     result["model_load_seconds"] = load_seconds
     with args.output.open("x", encoding="utf-8") as file:
         json.dump(result, file, indent=2, allow_nan=False)

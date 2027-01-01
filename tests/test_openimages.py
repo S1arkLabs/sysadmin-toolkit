@@ -141,6 +141,20 @@ class ImportTests(unittest.TestCase):
         self.modify(self.review,"approved","no")
         with self.assertRaisesRegex(ValueError,"unapproved"):self.run_import()
         self.assertFalse(self.out.exists())
+    def test_heldout_review_and_export_still_rejects_training_by_default(self):
+        self.write(self.review,self.approved[1:])
+        with self.assertRaisesRegex(ValueError,"Every split"):
+            self.run_import()
+        audit=convert(self.root,self.review,self.mapping,self.out,heldout_only=True)
+        self.assertEqual(set(audit["counts"]),{"val","test"})
+        self.assertEqual(audit,validate_dataset(self.out,heldout_only=True))
+        with self.assertRaisesRegex(ValueError,"train annotations"):
+            validate_dataset(self.out)
+        from sysadmin_toolkit.review_packet import merge_approved_batches
+        result=merge_approved_batches([self.review],self.root/"heldout-merged.csv",heldout_only=True)
+        self.assertEqual(result["approved"],2)
+        self.assertEqual(result["by_split"],{"val":1,"test":1})
+
     def test_hash_mismatch(self):
         self.modify(self.review,"sha256","a"*64)
         with self.assertRaisesRegex(ValueError,"SHA-256 mismatch"):self.run_import()
