@@ -120,6 +120,22 @@ refuses inconsistent metadata and target group/depiction/inside boxes rather
 than dropping them. It does not check near-duplicates or prove a review was
 performed; those are curator responsibilities.
 
+### Reviewed negative examples
+
+The default shortlist selects positives only. To add negatives, independently
+select licensed candidate IDs in their original splits, copy the corresponding
+official metadata and JPEGs, and explicitly mark their unapproved shortlist rows
+with `negative=yes` (all positive rows use `negative=no`; old CSVs without
+this column stay positive-only). The split's upstream boxes CSV must be
+available; a negative candidate with any mapped target annotation is rejected.
+Absence of upstream boxes alone is **not** evidence of absence. Inspect the
+entire original for every mapped target class, source/license and privacy;
+the review packet shows a distinct confirmation for negatives.
+The converter writes `negative_reviewed: true` only for explicit approved
+negatives; COCO validation rejects unmarked zero-annotation images and
+contradictory markers. Each split still needs positive examples of all classes.
+Manually assembled COCO datasets follow the same marker contract.
+
 ### Optional offline visual review
 
 After downloading candidate JPEGs, generate a private HTML packet with previews,

@@ -30,6 +30,7 @@ def evaluate(dataset, model, manifest, *, score=.001, operating_threshold=.5, sp
     predictions, seconds = [], []
     counts = {k: {"tp": 0, "fp": 0, "fn": 0} for k in audit["classes"]}
     no_detection_images = 0
+    negative_images = negative_alerts = 0
     for image_id in coco.getImgIds():
         image=coco.loadImgs([image_id])[0]
         start = time.perf_counter()
@@ -42,7 +43,11 @@ def evaluate(dataset, model, manifest, *, score=.001, operating_threshold=.5, sp
         for kind, values in operating_counts(truth, result["detections"], audit["classes"], operating_threshold).items():
             for key, value in values.items():
                 counts[kind][key] += value
-        no_detection_images += not any(d["score"] >= operating_threshold for d in result["detections"])
+        has_detection = any(d["score"] >= operating_threshold for d in result["detections"])
+        no_detection_images += not has_detection
+        if not truth:
+            negative_images += 1
+            negative_alerts += has_detection
         for obj in result["detections"]:
             x,y,r,b=obj["box"]
             predictions.append({"image_id":image_id,"category_id":obj["class_id"]+1,
@@ -68,6 +73,8 @@ def evaluate(dataset, model, manifest, *, score=.001, operating_threshold=.5, sp
             "onnxruntime": onnxruntime.__version__, "providers": detector.session.get_providers(),
             "classes": audit["classes"], "operating_threshold": operating_threshold,
             "operating_counts_iou50": counts, "no_detection_images": no_detection_images,
+            "negative_images": negative_images, "negative_alert_images": negative_alerts,
+            "negative_alert_rate": negative_alerts / negative_images if negative_images else None,
             "model_sha256":sha256_file(model),"dataset_sha256":audit["dataset_sha256"],
             "split": split, "evaluated_images": len(coco.getImgIds()),
             "test_images":len(coco.getImgIds()) if split == "test" else None,"predictions":len(predictions),

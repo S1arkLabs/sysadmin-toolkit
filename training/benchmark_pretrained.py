@@ -242,6 +242,7 @@ def evaluate(dataset, detector, *, threshold=.25, operating_threshold=.5, duplic
     predictions, seconds = [], []
     counts = {k: {"tp": 0, "fp": 0, "fn": 0} for k in classes}
     abstained_images = 0
+    negative_images = negative_alerts = 0
     for image_id in coco.getImgIds():
         item = coco.loadImgs([image_id])[0]
         start = time.perf_counter()
@@ -254,7 +255,11 @@ def evaluate(dataset, detector, *, threshold=.25, operating_threshold=.5, duplic
         for kind, values in operating_counts(truth, detections, classes, operating_threshold).items():
             for key, value in values.items():
                 counts[kind][key] += value
-        abstained_images += not any(d["score"] >= operating_threshold for d in detections)
+        has_detection = any(d["score"] >= operating_threshold for d in detections)
+        abstained_images += not has_detection
+        if not truth:
+            negative_images += 1
+            negative_alerts += has_detection
         for det in detections:
             x,y,r,b = det["box"]
             predictions.append({"image_id": image_id, "category_id": classes.index(det["kind"])+1,
@@ -283,6 +288,8 @@ def evaluate(dataset, detector, *, threshold=.25, operating_threshold=.5, duplic
             "mAP_75": float(evaluator.stats[2]), "class_mAP_50_95": per_class,
             "operating_threshold": operating_threshold, "operating_counts_iou50": counts,
             "no_detection_images": abstained_images,
+            "negative_images": negative_images, "negative_alert_images": negative_alerts,
+            "negative_alert_rate": negative_alerts / negative_images if negative_images else None,
             "synthetic_smoke": synthetic_smoke, "review_required": True}
 
 

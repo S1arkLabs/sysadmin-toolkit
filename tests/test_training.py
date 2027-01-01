@@ -54,6 +54,22 @@ class DatasetTests(unittest.TestCase):
         from sysadmin_toolkit.dataset import validate_dataset
         self.change("test",lambda x:x["annotations"][0].update(bbox=[410,410,16,16]))
         with self.assertRaisesRegex(ValueError,"Bounding"):validate_dataset(self.root)
+    def test_negative_review_required_and_cannot_have_annotations(self):
+        from PIL import Image
+        from sysadmin_toolkit.dataset import validate_dataset
+        Image.new("RGB",(416,416),(200,20,10)).save(self.root/"test2017/negative.png")
+        def add_negative(data):
+            data["images"].append({**data["images"][0], "id":2, "file_name":"negative.png",
+                                   "source_group":"negative-test"})
+        self.change("test",add_negative)
+        with self.assertRaisesRegex(ValueError,"explicit negative review"):
+            validate_dataset(self.root)
+        self.change("test",lambda x:x["images"][1].update(negative_reviewed=True))
+        self.assertEqual(validate_dataset(self.root)["counts"]["test"]["negative_images"],1)
+        self.change("test",lambda x:x["images"][0].update(negative_reviewed=True))
+        with self.assertRaisesRegex(ValueError,"contains annotations"):
+            validate_dataset(self.root)
+
     def test_path_escape(self):
         from sysadmin_toolkit.dataset import validate_dataset
         self.change("test",lambda x:x["images"][0].update(file_name="../train2017/fixture.png"))

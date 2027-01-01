@@ -32,6 +32,14 @@ def rows(path, fields):
             yield row
 
 
+def negative_candidate(row):
+    """Old review CSVs are positive-only; negatives must be explicitly declared."""
+    value = row.get("negative", "no")
+    if value not in ("yes", "no"):
+        raise InputError("Negative review flag must be yes or no")
+    return value == "yes"
+
+
 def read_review(path, *, heldout_only=False):
     splits = HELDOUT_SPLITS if heldout_only else SPLITS
     reviewed = {split: {} for split in splits}
@@ -46,7 +54,8 @@ def read_review(path, *, heldout_only=False):
             raise InputError("Reviewed source group crosses splits")
         groups[group] = split
         seen.add(image_id)
-        reviewed[split][image_id] = {**row, "source_group": group}
+        reviewed[split][image_id] = {**row, "source_group": group,
+                                     "negative": "yes" if negative_candidate(row) else "no"}
     if any(not reviewed[s] for s in splits):
         raise InputError("Every split requires approved images")
     return reviewed
@@ -107,7 +116,10 @@ def read_boxes(path, reviewed, mapping):
         box = (mapping[mid], xmin, xmax, ymin, ymax)
         boxes[identity].append(box)
     for identity, values in boxes.items():
-        if not values or len(set(values)) != len(values):
+        negative = negative_candidate(reviewed[identity])
+        if negative and values:
+            raise InputError("Negative image conflicts with existing target annotations")
+        if (not negative and not values) or len(set(values)) != len(values):
             raise InputError("Approved image has missing or duplicate target annotations")
     return boxes
 
@@ -148,6 +160,8 @@ def convert(source, review, mapping_file, output, *, heldout_only=False):
                     image.load()
                 info = {**metadata[identity], "source_group": reviewed[split][identity]["source_group"],
                         "openimages_id": identity}
+                if negative_candidate(reviewed[split][identity]):
+                    info["negative_reviewed"] = True
                 data["images"].append({"id": i, "file_name": filename, "width": width, "height": height, **info})
                 attribution.append({"split": split, "file_name": filename, **info})
                 for name, xmin, xmax, ymin, ymax in sorted(boxes[identity]):

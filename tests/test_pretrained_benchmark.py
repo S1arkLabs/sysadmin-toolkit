@@ -79,8 +79,22 @@ class PretrainedBenchmarkTests(unittest.TestCase):
             metrics=evaluate(root,FixtureDetector(),heldout_only=True,synthetic_smoke=True,duplicate_review=review,split="val")
             self.assertTrue(metrics["heldout_only"])
             self.assertEqual(metrics["evaluated_images"],1)
+            self.assertIsNone(metrics["negative_alert_rate"])
             self.assertEqual(metrics["operating_counts_iou50"],{"mouse":{"tp":1,"fp":0,"fn":0}})
             self.assertAlmostEqual(metrics["mAP_50_95"],1.)
+            data_path = root/"annotations/instances_val2017.json"
+            data = json.loads(data_path.read_text())
+            Image.new("RGB",(24,24),(120,80,40)).save(root/"val2017/negative.png")
+            data["images"].append({**data["images"][0], "id":2, "file_name":"negative.png",
+                                    "source_group":"negative", "negative_reviewed":True})
+            data_path.write_text(json.dumps(data))
+            report=scan(root,heldout_only=True)
+            review={"schema":1,"dataset_sha256":report["dataset_sha256"],"distinct":[{"id":p["id"],"reason":"Independent synthetic fixture"} for p in report["pairs"]]}
+            metrics=evaluate(root,FixtureDetector(),heldout_only=True,synthetic_smoke=True,duplicate_review=review,split="val")
+            self.assertEqual(metrics["negative_images"],1)
+            self.assertEqual(metrics["negative_alert_images"],1)
+            self.assertEqual(metrics["negative_alert_rate"],1.)
+            self.assertEqual(metrics["operating_counts_iou50"]["mouse"]["fp"],1)
 
     def test_latency(self):
         self.assertEqual(timings([1, 2, 3, 4]), {"median_seconds": 2.5, "p95_seconds": 4})

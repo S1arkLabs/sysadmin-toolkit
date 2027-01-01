@@ -45,6 +45,7 @@ def validate_dataset(root, *, heldout_only=False):
         if names != classes:
             raise InputError("Class order must be identical across splits")
         images = {}
+        negatives = set()
         image_dir = (root / f"{split}2017").resolve()
         from PIL import Image
         for image in data["images"]:
@@ -87,9 +88,13 @@ def validate_dataset(root, *, heldout_only=False):
             if (width,height) != (image.get("width"),image.get("height")):
                 raise InputError("Image dimensions do not match annotations")
             images[key] = (width,height)
+            if "negative_reviewed" in image:
+                if image["negative_reviewed"] is not True:
+                    raise InputError("Negative review marker must be true")
+                negatives.add(key)
         if not images:
             raise InputError(f"Empty {split} image set")
-        ids=set(); class_counts=Counter()
+        ids=set(); class_counts=Counter(); annotated=set()
         for ann in data["annotations"]:
             if not isinstance(ann,dict):
                 raise InputError("Invalid annotation")
@@ -97,6 +102,7 @@ def validate_dataset(root, *, heldout_only=False):
             if type(id_) is not int or id_ in ids or type(image_id) is not int or image_id not in images or type(cat) is not int or cat not in range(1,len(classes)+1):
                 raise InputError("Invalid annotation identity")
             ids.add(id_)
+            annotated.add(image_id)
             if not isinstance(bbox,list) or len(bbox)!=4 or any(type(v) not in (int,float) or not math.isfinite(v) for v in bbox):
                 raise InputError("Invalid bounding box")
             x,y,w,h=bbox; width,height=images[image_id]
@@ -104,7 +110,11 @@ def validate_dataset(root, *, heldout_only=False):
             if min(x,y)<0 or min(w,h)<=0 or x+w>width+1e-6 or y+h>height+1e-6 or type(area) not in (int,float) or not math.isclose(area,w*h,rel_tol=1e-5) or ann.get("iscrowd") != 0:
                 raise InputError("Bounding box outside image, incorrect area or crowd annotation")
             class_counts[classes[cat-1]]+=1
+        if negatives & annotated:
+            raise InputError("Reviewed negative image contains annotations")
+        if set(images) - annotated != negatives:
+            raise InputError("Images without target annotations require explicit negative review")
         if set(class_counts)!=set(classes):
             raise InputError(f"Every class must have labeled examples in {split}")
-        counts[split]={"images":len(images),"objects":dict(class_counts)}
+        counts[split]={"images":len(images),"objects":dict(class_counts),"negative_images":len(negatives)}
     return {"classes":classes,"counts":counts,"dataset_sha256":fingerprint.hexdigest(), "synthetic": synthetic}
