@@ -169,7 +169,7 @@ The notebook uses a pinned upstream YOLOX source revision
 Review dependencies and trusted sources before enabling internet access.
 Use the notebook with the current reviewed Toolkit source, not a mutable
 unknown fork. The Kaggle account, GPU and data are external prerequisites;
-the notebook has not been run on Kaggle yet.
+a private Kaggle GPU preflight ran successfully on two Tesla T4 devices. The full training notebook has not yet been executed.
 
 For manual GPU training, use the same pinned upstream revision, install its
 package and required dependencies, then run:
@@ -186,6 +186,29 @@ contain large checkpoint files; keep them private until their data and license
 terms have been reviewed. The evaluation reports COCO mAP50–95, AP50, AP75 and
 per-class AP, not a promise of performance. Compare against a separately
 curated realistic test set before any deployment.
+
+## Synthetic end-to-end smoke fixture
+
+The offline generator creates 40 original, simplified monitor/chair illustrations
+(24 train, 8 validation, 8 test), with exact bounding boxes and fictional
+provenance. No photo download, external data or corporate imagery is used.
+The fixture is deterministic for the default seed and passes the same dataset
+and duplicate-screening checks as other inputs.
+
+```sh
+python training/make_smoke_dataset.py private/smoke-coco
+python training/kaggle_train.py --dataset private/smoke-coco \
+  --yolox /path/to/pinned/YOLOX --output private/smoke-results \
+  --epochs 3 --batch-size 4 --synthetic-smoke
+```
+
+The trainer requires the explicit synthetic flag for marked synthetic data,
+and rejects the flag for real data. The exported manifest and evaluation
+metrics identify the smoke test; the ordinary inference runtime rejects such
+models, while the held-out evaluator can test their output contract. This
+guard is not a signature or protection against deliberate manifest forgery.
+Keep smoke weights private. **Smoke metrics are not real-world accuracy**.
+No GPU training result is claimed until the whole runner succeeds.
 
 ## Deploy an approved trained model
 

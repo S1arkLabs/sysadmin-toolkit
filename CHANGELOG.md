@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.19.0 (development) — GPU pipeline smoke fixture
+
+- Deterministic generated COCO geometry for smoke training only; no real photos.
+- Explicit synthetic training opt-in, marked evaluation results and default runtime rejection of synthetic weights.
+- Kaggle CUDA preflight passed on both T4 devices; real training and evaluation remain pending.
+
 ## 0.18.0 (development) — cross-split similarity audit
 
 - Bounded offline perceptual duplicate screening across training, validation and test images.

@@ -24,6 +24,7 @@ def main():
     parser.add_argument("--output",required=True,type=Path,help="New output directory")
     parser.add_argument("--epochs",type=int,default=50)
     parser.add_argument("--batch-size",type=int,default=16)
+    parser.add_argument("--synthetic-smoke",action="store_true",help="Permit only a marked synthetic smoke dataset; never deploy its model")
     parser.add_argument("--checkpoint",type=Path,help="Optional independently trusted upstream transfer-learning checkpoint")
     parser.add_argument("--duplicate-review",type=Path,help="Private resolution of cross-split similarity candidates")
     parser.add_argument("--duplicate-max-comparisons",type=int,default=2_000_000)
@@ -39,6 +40,8 @@ def main():
         raise SystemExit("Upstream tracked source has modifications")
     dataset=args.dataset.resolve()
     audit=validate_dataset(dataset)
+    if audit["synthetic"] != args.synthetic_smoke:
+        raise SystemExit("Synthetic datasets require --synthetic-smoke; real datasets must not use it")
     duplicate_report=scan(dataset,max_comparisons=args.duplicate_max_comparisons,max_pairs=args.duplicate_max_pairs)
     if duplicate_report["dataset_sha256"]!=audit["dataset_sha256"]:
         raise SystemExit("Dataset changed during preflight")
@@ -72,7 +75,7 @@ def main():
                     "--output-name",str(model),"--no-onnxsim"],cwd=repo,env=env,check=True)
     manifest=output/"manifest.json"
     payload=create_manifest(model,"s1ark-inventory-yolox-tiny",audit["classes"],dataset_sha256=audit["dataset_sha256"])
-    payload.update(duplicate_scan_algorithm=duplicate_report["algorithm"],duplicate_scan_threshold=duplicate_report["threshold"],
+    payload.update(synthetic_smoke=args.synthetic_smoke, duplicate_scan_algorithm=duplicate_report["algorithm"],duplicate_scan_threshold=duplicate_report["threshold"],
                    duplicate_candidates=len(duplicate_report["pairs"]),upstream_commit=commit,epochs=args.epochs,batch_size=args.batch_size,seed=42,
                    elapsed_seconds=round(time.monotonic()-start,1),torch_version=str(torch.__version__))
     manifest.write_text(json.dumps(payload,indent=2),encoding="utf-8")

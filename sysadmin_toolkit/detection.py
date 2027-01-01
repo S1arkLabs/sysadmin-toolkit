@@ -133,13 +133,13 @@ def decode_output(output, size, scale, *, min_confidence=0.5, iou_threshold=0.45
 class EquipmentDetector:
     """Load a verified model once, run CPU inference for each selected photo."""
 
-    def __init__(self, model, manifest=None):
+    def __init__(self, model, manifest=None, *, allow_synthetic_smoke=False):
         self.class_names = None
         self.model_name = "YOLOX-Tiny COCO"
         if manifest is None:
             model = verify_model(model)
         else:
-            model, data = verify_custom_model(model, manifest)
+            model, data = verify_custom_model(model, manifest, allow_synthetic_smoke=allow_synthetic_smoke)
             self.class_names = data["classes"]
             self.model_name = data["model_id"]
         class_count = 80 if self.class_names is None else len(self.class_names)
