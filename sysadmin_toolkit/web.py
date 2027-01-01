@@ -251,7 +251,7 @@ def create_app(database, model=None, *, import_csv=None, detector=None, sites=No
     def dashboard():
         session.setdefault("csrf", secrets.token_hex(32))
         return render_template("inventory.html", csrf=session["csrf"], version=__version__,
-                               detector=engine is not None, ocr=has_ocr, kinds=KINDS, identity=g.get("identity"),
+                               detector=engine is not None, ocr=has_ocr, ocr_lang=ocr_lang, kinds=KINDS, identity=g.get("identity"),
                                can_edit=not g.get("identity") or bool(set(g.identity["roles"]) & {"auditor", "admin"}),
                                can_capture=not g.get("identity") or bool(set(g.identity["roles"]) & {"collector", "auditor", "admin"}))
 

@@ -48,7 +48,7 @@
                 <label class="check"><input id="use-detection" type="checkbox" {% if detector %}checked{% else %}disabled{% endif %}> Object detection {% if not detector %}<small>Requires model on startup</small>{% endif %}</label>
                 <label class="check"><input id="use-ocr" type="checkbox" {% if ocr %}checked{% else %}disabled{% endif %}> Label OCR {% if not ocr %}<small>Requires Tesseract</small>{% endif %}</label>
               </fieldset>
-              <div class="settings"><label for="confidence">Detection score <output id="score-output">50%</output><input id="confidence" type="range" min="10" max="95" value="50" {% if not detector %}disabled{% endif %}></label><label for="ocr-lang">OCR language<select id="ocr-lang" {% if not ocr %}disabled{% endif %}><option value="eng">English</option><option value="eng+rus">English + Russian</option></select></label></div>
+              <div class="settings"><label for="confidence">Detection score <output id="score-output">50%</output><input id="confidence" type="range" min="10" max="95" value="50" {% if not detector %}disabled{% endif %}></label><label for="ocr-lang">OCR language<select id="ocr-lang" {% if not ocr %}disabled{% endif %}><option value="eng" {% if ocr_lang == "eng" %}selected{% endif %}>English</option><option value="eng+rus" {% if ocr_lang == "eng+rus" %}selected{% endif %}>English + Russian</option>{% if ocr_lang not in ["eng", "eng+rus"] %}<option value="{{ ocr_lang }}" selected>{{ ocr_lang }}</option>{% endif %}</select></label></div>
               <button type="submit" id="analyze-button" class="primary" disabled>Analyze photo</button>
             </form>
           </div>

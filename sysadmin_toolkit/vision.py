@@ -16,8 +16,16 @@ from .core import InputError, indexed
 
 MAX_IMAGE_BYTES = 20 * 1024 * 1024
 IMAGE_EXTENSIONS = {".png", ".jpg", ".jpeg", ".tif", ".tiff", ".bmp", ".webp"}
-IDENTIFIER = re.compile(r"[A-Za-z0-9][A-Za-z0-9._/-]{1,63}")
-SERIAL_LABEL = re.compile(r"\b(?:serial(?:\s+(?:number|no\.?))?|s/n|sn|service\s+tag|серийный\s+номер)\s*[:#]?\s*([A-Za-z0-9][A-Za-z0-9._/-]{1,63})\b", re.IGNORECASE)
+# Retain the observed script: Cyrillic and Latin lookalikes are never converted.
+_ID_START = r"[A-Za-zА-Яа-яЁё0-9]"
+_ID_REST = r"[A-Za-zА-Яа-яЁё0-9._/-]"
+IDENTIFIER = re.compile(_ID_START + _ID_REST + r"{1,63}")
+SERIAL_LABEL = re.compile(
+    r"\b(?:serial(?:\s+(?:number|no\.?))?|s/n|sn|service\s+tag|"
+    r"серийный\s+(?:номер|№)|сер\.?\s*(?:номер|№)|"
+    r"заводской\s+(?:номер|№)|зав\.?\s*(?:номер|№))"
+    r"(?:(?<=№)|(?=\s|[:#=№]|$))\s*[:#=№]?\s*", re.IGNORECASE)
+
 
 
 @dataclass(frozen=True)
@@ -83,15 +91,20 @@ def recognize(image, *, lang="eng", timeout=30):
 def serial_candidates(words, minimum_confidence):
     """Return labeled serial strings only; never infer a serial from random text."""
     lines = {}
-    for word in words:
+    for word in safe_label_words(words):
         lines.setdefault(word.line, []).append(word)
     serials = set()
     for line in lines.values():
         # Low-confidence words remain barriers, not silently joined.
         text = " ".join(w.text if w.confidence >= minimum_confidence else "?" for w in line)
         for match in SERIAL_LABEL.finditer(text):
-            value = match.group(1).rstrip(".")
-            if IDENTIFIER.fullmatch(value):
+            # Parse the complete next token, not a matching prefix of a broken ID.
+            # A label without a value must not fall back to treating "number" as an ID.
+            tail = text[match.end():].split(maxsplit=1)
+            if not tail:
+                continue
+            value = tail[0].rstrip(".,;")
+            if IDENTIFIER.fullmatch(value) and value.casefold() not in {"number", "no", "номер"}:
                 serials.add(value.upper())
     return sorted(serials)
 
@@ -108,7 +121,7 @@ def build_index(inventory):
 
 
 # Best-effort exclusion: credentials must not become searchable inventory metadata.
-_SECRET_LINE = re.compile(r"\b(?:password|passwd|passphrase|pin|wps|network key|access key|username|пароль|пин-код)\b", re.I)
+_SECRET_LINE = re.compile(r"\b(?:password|passwd|passphrase|pin|wps|network key|access key|username|пароль|пин(?:[- ]код)?|логин|ключ\s+(?:сети|доступа|wi-fi)|имя\s+пользователя)\b", re.I)
 
 
 def safe_label_words(words):
@@ -162,13 +175,15 @@ def match_photo(words, inventory, *, minimum_confidence=80):
 # No dates or technical values are invented from object appearance.
 _LABEL_FIELDS = {
     "manufacturer": re.compile(r"^(?:manufacturer|brand|manufactured by|производитель|изготовитель)\s*[:=]\s*(.+)$", re.I),
-    "asset_id": re.compile(r"^(?:asset(?: id| number| no\.?)?|inventory(?: id| number| no\.?)?|инвентарный номер|инв\.? номер)\s*[:=]\s*([A-Za-z0-9][A-Za-z0-9._/-]{0,63})$", re.I),
+    "asset_id": re.compile(r"^(?:(?:asset(?: id| number| no\.?)?|inventory(?: id| number| no\.?)?)\s*[:=]\s*|"
+                           r"(?:инвентарный|инв\.?)\s*(?:номер(?:\s*[:=№]\s*|\s+)|№\s*[:=]?\s*))"
+                           r"([A-Za-z0-9][A-Za-z0-9._/-]{0,63})$", re.I),
     "model": re.compile(r"^(?:model(?: number| no\.?|/型号)?|модель)\s*[:=]\s*(.+)$", re.I),
 }
-_DESCRIPTION = re.compile(r"^(?:manufactur(?:e|ing) date|date of manufacture|mfg\.? date|production date|date code|дата изготовления|дата производства|год выпуска|made in|country of origin|страна производства|input|output|rated voltage|voltage|power|rated power|frequency|capacity|part number|p/n|напряжение|мощность|частота|ёмкость)\s*[:=]\s*(.+)$", re.I)
+_DESCRIPTION = re.compile(r"^(?:manufactur(?:e|ing) date|date of manufacture|mfg\.? date|production date|date code|дата изготовления|дата производства|год выпуска|made in|country of origin|страна производства|input|output|rated voltage|voltage|power|rated power|frequency|capacity|part number|p/n|напряжение|мощность|частота|[её]мкость|диагональ)\s*[:=]\s*(.+)$", re.I)
 
 
-_MAC = re.compile(r"\bMAC(?:\s*(?:address|адрес))?(?:\s*[1-9][0-9]?)?\s*[:=]\s*((?:[A-F0-9]{2}[:-]){5}[A-F0-9]{2}|[A-F0-9]{12})(?![A-F0-9:-])",re.I)
+_MAC = re.compile(r"\b(?:MAC|МАС)(?:[ -]*(?:address|адрес))?(?:\s*[1-9][0-9]?)?\s*[:=]\s*((?:[A-F0-9]{2}[:-]){5}[A-F0-9]{2}|[A-F0-9]{12})(?![A-F0-9:-])",re.I)
 _MAC_VALUE = re.compile(r"(?:[A-F0-9]{2}[:-]){5}[A-F0-9]{2}|[A-F0-9]{12}",re.I)
 
 
@@ -195,7 +210,7 @@ def normalize_macs(value):
 # Restricted, public manufacturer and family hints, only on readable label text.
 _MAKERS={"dell":"Dell","dell emc":"Dell EMC","synology":"Synology","lenovo":"Lenovo","d-link":"D-Link","tp-link":"TP-Link","kyocera":"Kyocera","bbk":"BBK"}
 _FAMILY_MODEL=re.compile(r"\b(PowerEdge\s+[A-Z][0-9]{3}[A-Z]?)\b",re.I)
-_EXTRA_DESC=re.compile(r"^(?:MFG\s+YR\s+\d{4}|(?:DC Input|Express Service Code)\s*:\s*.+|Made in\s+[^:]+)$",re.I)
+_EXTRA_DESC=re.compile(r"^(?:MFG\s+YR\s+\d{4}|(?:DC Input|Express Service Code)\s*:\s*.+|Made in\s+[^:]+|(?:Сделано|Изготовлено|Произведено)\s+в\s+[^:]+)$",re.I)
 
 
 def extract_label_fields(words):
@@ -237,12 +252,12 @@ _LABEL_KINDS = {
     "network": r"\b(?:router|ethernet switch|network switch|маршрутизатор|коммутатор)\b",
     "printer": r"\b(?:printer|принтер)\b",
     "monitor": r"\b(?:monitor|монитор)\b",
-    "computer": r"\b(?:desktop pc|personal computer|system unit|системный блок)\b",
+    "computer": r"\b(?:desktop pc|personal computer|system unit|системный блок|персональный компьютер)\b",
     "laptop": r"\b(?:laptop|notebook computer|ноутбук)\b",
     "server": r"\b(?:server|сервер|PowerEdge)\b",
     "nas": r"\b(?:network attached storage|network storage device|DiskStation|сетевое хранилище)\b",
     "cell_phone": r"\b(?:mobile phone|smartphone|смартфон)\b",
-    "telephone": r"\b(?:corded telephone|single line telephone|проводной телефон)\b",
+    "telephone": r"\b(?:corded telephone|single line telephone|проводной телефон|телефонный аппарат)\b",
 }
 
 

@@ -127,3 +127,32 @@ label evidence and maps boxes back to the upright image. Mixed orientations,
 severe perspective, Russian text, physical tablets and independent licensed
 images still need validation. This benchmark does not train a detector or
 measure object detection AP. Keep real photos and reports private.
+
+## Russian and mixed-language labels (0.16 development)
+
+Install `tesseract-ocr-rus` alongside the English data; configure the web server
+with `--ocr-lang eng+rus` or `INVENTORY_OCR_LANG=eng+rus`. The dashboard
+selector and mobile worker honor the configured language.
+
+Russian label markers include `Инв. №`, `Инвентарный номер`, `Зав. №`,
+`Сер. №`, `Заводской номер`, `Серийный номер` and `MAC-адрес`. Leading zeros
+are preserved. Serial numbers may contain Cyrillic and Latin characters,
+without lookalike substitution; they remain reviewable suggestions. Inventory
+asset IDs remain restricted to the existing ASCII/digit registry format;
+Cyrillic-only inventory IDs are not proposed as new keys. A bare `№` is not
+interpreted as a serial or inventory number. Russian credential-label lines
+are excluded on a best-effort basis, not guaranteed redaction of original photos.
+
+Generate a separate set of fictional Russian and mixed-language labels:
+
+```sh
+mkdir -p reports
+python training/benchmark_labels.py --dataset ru --lang eng+rus --output reports/ru-ocr.json
+```
+
+The full Russian set has 31 generated images; `--smoke` uses 11. The English
+set and its image hashes are unchanged. GitHub Actions installs Russian OCR
+data and DejaVu Sans, runs an actual bilingual OCR regression test and the
+smoke benchmark. A missing configured language fails the benchmark before any
+report is generated. This is synthetic validation, not a measured real-world
+recognition rate. Production Russian labels and physical tablets remain pending.

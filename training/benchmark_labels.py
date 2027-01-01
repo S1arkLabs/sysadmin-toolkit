@@ -51,6 +51,31 @@ SPECIAL=(
 )
 
 
+# A distinct Russian/mixed-language fixture set; keep the English dataset unchanged.
+RU_LABELS=(
+    ("ru-router",("Маршрутизатор","Изготовитель: Пример","Модель: DEMO-42",
+                  "Заводской № 870123456","Инв. № 00012345","MAC-адрес: 02:00:00:00:00:11",
+                  "Пароль: "+SECRET),
+     {"label_kind":"network","manufacturer":"Пример","model":"DEMO-42","serial_candidates":["870123456"],
+      "asset_id":"00012345","mac_addresses":["02:00:00:00:00:11"]}),
+    ("ru-server",("Сервер","Производитель: Пример","Model: DEMO-SRV42","Сер. № 880234567",
+                  "Инвентарный номер: 00023456","Дата производства: 2022"),
+     {"label_kind":"server","manufacturer":"Пример","model":"DEMO-SRV42","serial_candidates":["880234567"],"asset_id":"00023456"}),
+    ("ru-monitor",("Монитор","Производитель: Пример","Модель: DEMO-MON42","Серийный номер: 890345678",
+                   "Инвентарный № 00034567","Диагональ: 24"),
+     {"label_kind":"monitor","manufacturer":"Пример","model":"DEMO-MON42","serial_candidates":["890345678"],"asset_id":"00034567"}),
+    ("ru-computer",("Системный блок","Изготовитель: Пример","Модель: DEMO-PC42","Зав. № 900456789",
+                    "Инв № 00045678","Сделано в России"),
+     {"label_kind":"computer","manufacturer":"Пример","model":"DEMO-PC42","serial_candidates":["900456789"],"asset_id":"00045678"}),
+)
+RU_SPECIAL=(
+    ("ru-conflicting-serials",("Сервер","Серийный № 870111111","Зав. № 870222222"),
+     {"label_kind":"server","serial_candidates":["870111111","870222222"]}),
+    ("ru-unlabeled",("№ 870333333","2022","Ключ сети: "+SECRET),{}),
+    ("ru-blank",(),{}),
+)
+
+
 def normalize(value):
     if isinstance(value,list):
         return sorted(set(" ".join(v.split()).casefold() for v in value if v))
@@ -88,12 +113,13 @@ def transform(image,condition):
     return image
 
 
-def generate(directory,font_path=None,smoke=False):
+def generate(directory,font_path=None,smoke=False,dataset="en"):
     """Yield generated paths and ground truth; no external assets are read."""
     from PIL import Image
     directory=Path(directory)
     conditions=("clean","rotate90") if smoke else CONDITIONS
-    for name,lines,expected in LABELS:
+    if dataset not in ("en","ru"): raise ValueError("Unknown fixture dataset")
+    for name,lines,expected in (LABELS if dataset=="en" else RU_LABELS):
         for condition in conditions:
             image=transform(draw_label(lines,font_path),condition)
             case=f"{name}-{condition}"
@@ -101,7 +127,7 @@ def generate(directory,font_path=None,smoke=False):
             if condition=="jpeg": image.save(path,quality=30)
             else: image.save(path)
             yield case,condition,path,expected
-    for name,lines,expected in SPECIAL:
+    for name,lines,expected in (SPECIAL if dataset=="en" else RU_SPECIAL):
         image=draw_label(lines,font_path)
         if name=="mixed_orientation":
             side=draw_label(("Asset ID: DEMO-ASSET-005",),font_path).crop((0,0,660,100)).rotate(90,expand=True)
@@ -140,17 +166,20 @@ def summarize(cases):
                       "missing_review_flag":sum(row["missing_review_flag"] for row in cases)}}
 
 
-def benchmark(*,lang="eng",font=None,smoke=False):
+def benchmark(*,lang="eng",font=None,smoke=False,dataset="en"):
     from PIL import __version__ as pillow_version
     from PIL import ImageFont
     executable=shutil.which("tesseract")
     if not executable: raise InputError("Install Tesseract locally before running the benchmark")
+    installed=subprocess.run([executable,"--list-langs"],capture_output=True,text=True,check=True,timeout=10).stdout.splitlines()[1:]
+    missing=set(lang.split("+"))-set(installed)
+    if missing: raise InputError("Missing local OCR language data: "+", ".join(sorted(missing)))
     selected=ImageFont.truetype(str(font or "DejaVuSans.ttf"),36)
     font_file=Path(selected.path)
     version=subprocess.run([executable,"--version"],capture_output=True,text=True,check=True,timeout=10).stdout.splitlines()[0]
     cases=[];digest=hashlib.sha256()
     with tempfile.TemporaryDirectory(prefix="s1ark-benchmark-") as directory:
-        for name,condition,path,expected in generate(directory,font_file,smoke):
+        for name,condition,path,expected in generate(directory,font_file,smoke,dataset):
             digest.update(name.encode()+b"\0"+hashlib.sha256(path.read_bytes()).digest())
             started=time.perf_counter()
             try:
@@ -166,7 +195,7 @@ def benchmark(*,lang="eng",font=None,smoke=False):
                           "seconds":round(time.perf_counter()-started,3),"secret_leak":leak,
                           "unsafe_single_serial":unsafe,"missing_review_flag":missing_review})
     return {"schema":1,"scope":"synthetic OCR only; not a trained model or real-world accuracy",
-            "language":lang,"smoke":smoke,"engine":version,"pillow":pillow_version,
+            "language":lang,"dataset":dataset,"smoke":smoke,"engine":version,"pillow":pillow_version,
             "platform":platform.platform(),"font_sha256":hashlib.sha256(font_file.read_bytes()).hexdigest(),
             "dataset_sha256":digest.hexdigest(),"images":len(cases),"summary":summarize(cases),"cases":cases}
 
@@ -174,12 +203,13 @@ def benchmark(*,lang="eng",font=None,smoke=False):
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--lang",default="eng")
+    parser.add_argument("--dataset",choices=("en","ru"),default="en")
     parser.add_argument("--font",type=Path,help="Explicit TrueType font; default DejaVu Sans")
     parser.add_argument("--smoke",action="store_true")
     parser.add_argument("--output",type=Path,required=True)
     args=parser.parse_args()
     if args.output.exists(): parser.error("Choose a new report path")
-    report=benchmark(lang=args.lang,font=args.font,smoke=args.smoke)
+    report=benchmark(lang=args.lang,font=args.font,smoke=args.smoke,dataset=args.dataset)
     with args.output.open("x",encoding="utf-8") as file:
         json.dump(report,file,indent=2,ensure_ascii=False)
     print(json.dumps({"images":report["images"],"summary":report["summary"]},indent=2))

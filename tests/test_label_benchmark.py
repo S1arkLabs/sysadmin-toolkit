@@ -40,6 +40,18 @@ class BenchmarkTests(unittest.TestCase):
                 self.assertEqual((x[0],x[1],x[3]),(y[0],y[1],y[3]))
                 self.assertEqual(x[2].read_bytes(),y[2].read_bytes())
 
+    @unittest.skipUnless(importlib.util.find_spec("PIL"),"Pillow unavailable")
+    def test_russian_dataset_is_distinct_and_synthetic(self):
+        from PIL import ImageFont
+        try: font=ImageFont.truetype("DejaVuSans.ttf",36)
+        except OSError: self.skipTest("DejaVu Sans font unavailable")
+        with tempfile.TemporaryDirectory() as directory:
+            cases=list(generate(directory,font.path,True,"ru"))
+            self.assertEqual(len(cases),11)
+            self.assertTrue(all(case[0].startswith("ru-") for case in cases))
+            self.assertEqual(cases[0][3]["asset_id"],"00012345")
+            self.assertEqual(cases[0][3]["manufacturer"],"Пример")
+
 
 if __name__=="__main__":
     unittest.main()
