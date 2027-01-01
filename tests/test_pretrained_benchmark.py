@@ -1,5 +1,7 @@
 import unittest
-from training.benchmark_pretrained import GroundingDetector, decode, timings, PROMPTS, prompt_spans, token_spans, choose_labels, operating_counts
+import importlib.util
+import json
+from training.benchmark_pretrained import GroundingDetector, evaluate, decode, timings, PROMPTS, prompt_spans, token_spans, choose_labels, operating_counts
 from sysadmin_toolkit.core import InputError
 from sysadmin_toolkit.model_manifest import CUSTOM_KINDS
 from tempfile import TemporaryDirectory
@@ -54,6 +56,31 @@ class PretrainedBenchmarkTests(unittest.TestCase):
                        {"kind":"chair","box":[20,20,30,30],"score":.49}]
         self.assertEqual(operating_counts(gt,predictions,["mouse","chair"],.5),
                          {"mouse":{"tp":1,"fp":2,"fn":0},"chair":{"tp":0,"fp":0,"fn":1}})
+
+    @unittest.skipUnless(all(importlib.util.find_spec(m) for m in ("PIL", "pycocotools")), "optional evaluation dependencies unavailable")
+    def test_heldout_evaluation_contract(self):
+        from PIL import Image
+        from sysadmin_toolkit.duplicate_audit import scan
+        class FixtureDetector:
+            provenance = {}
+            def detect(self, path, classes, threshold):
+                return [{"kind":"mouse","score":.9,"box":[4,4,12,12]}]
+        with TemporaryDirectory() as temp:
+            root=Path(temp); (root/"annotations").mkdir()
+            for i,split in enumerate(("val","test")):
+                folder=root/f"{split}2017"; folder.mkdir()
+                Image.new("RGB",(24,24),(i*100,10,20)).save(folder/"fixture.png")
+                data={"images":[{"id":1,"file_name":"fixture.png","width":24,"height":24,"license_id":"CC0-1.0","creator":"Synthetic","source_url":"urn:synthetic:fixture","source_group":split}],
+                      "categories":[{"id":1,"name":"mouse"}],
+                      "annotations":[{"id":1,"image_id":1,"category_id":1,"bbox":[4,4,8,8],"area":64,"iscrowd":0}]}
+                (root/"annotations"/f"instances_{split}2017.json").write_text(json.dumps(data))
+            report=scan(root,heldout_only=True)
+            review={"schema":1,"dataset_sha256":report["dataset_sha256"],"distinct":[{"id":p["id"],"reason":"Independent synthetic fixture"} for p in report["pairs"]]}
+            metrics=evaluate(root,FixtureDetector(),heldout_only=True,synthetic_smoke=True,duplicate_review=review,split="val")
+            self.assertTrue(metrics["heldout_only"])
+            self.assertEqual(metrics["evaluated_images"],1)
+            self.assertEqual(metrics["operating_counts_iou50"],{"mouse":{"tp":1,"fp":0,"fn":0}})
+            self.assertAlmostEqual(metrics["mAP_50_95"],1.)
 
     def test_latency(self):
         self.assertEqual(timings([1, 2, 3, 4]), {"median_seconds": 2.5, "p95_seconds": 4})

@@ -9,5 +9,6 @@ from sysadmin_toolkit.dataset import validate_dataset
 if __name__=="__main__":
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument("dataset",type=Path)
+    parser.add_argument("--heldout-only",action="store_true")
     args=parser.parse_args()
-    print(json.dumps(validate_dataset(args.dataset),indent=2))
+    print(json.dumps(validate_dataset(args.dataset, heldout_only=args.heldout_only),indent=2))

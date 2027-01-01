@@ -5,7 +5,7 @@ from collections import defaultdict
 from pathlib import Path
 
 from .core import InputError
-from .dataset import SPLITS, validate_dataset
+from .dataset import validate_dataset
 
 THRESHOLD = 4
 BANDS = (13,13,13,13,12)
@@ -33,7 +33,7 @@ def pair_id(first,second):
     return hashlib.sha256(json.dumps(sorted((first,second)),ensure_ascii=False,separators=(",",":")).encode("utf-8")).hexdigest()
 
 
-def scan(root, *, max_comparisons=2_000_000, max_pairs=5000):
+def scan(root, *, max_comparisons=2_000_000, max_pairs=5000, heldout_only=False):
     """Validate first, then screen across splits. Never delete or change any image.
 
     At Hamming distance <=4 at least one of five disjoint bands must agree.
@@ -44,10 +44,10 @@ def scan(root, *, max_comparisons=2_000_000, max_pairs=5000):
     if type(max_comparisons) is not int or type(max_pairs) is not int or min(max_comparisons,max_pairs)<1:
         raise InputError("Positive duplicate scan limits required")
     root=Path(root).resolve()
-    validated=validate_dataset(root)
+    validated=validate_dataset(root, heldout_only=heldout_only)
     index=defaultdict(list)
     records=[]; pairs=[]; comparisons=0; complete=True
-    for split in SPLITS:
+    for split in validated["counts"]:
         data=json.loads((root/"annotations"/f"instances_{split}2017.json").read_text(encoding="utf-8"))
         current=[]
         for item in sorted(data["images"], key=lambda value: value["file_name"]):
@@ -77,7 +77,7 @@ def scan(root, *, max_comparisons=2_000_000, max_pairs=5000):
             position=len(records);records.append((relative,value))
             for key in bands(value):index[key].append(position)
     # Detect accidental dataset edits between validation and screening.
-    if validate_dataset(root)["dataset_sha256"]!=validated["dataset_sha256"]:
+    if validate_dataset(root, heldout_only=heldout_only)["dataset_sha256"]!=validated["dataset_sha256"]:
         raise InputError("Dataset changed during duplicate scan")
     return {"schema":1,"algorithm":"grayscale-dhash64","threshold":THRESHOLD,
             "dataset_sha256":validated["dataset_sha256"],"complete":complete,

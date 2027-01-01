@@ -13,8 +13,9 @@ if __name__ == "__main__":
     parser.add_argument("--review", type=Path, required=True)
     parser.add_argument("--mapping", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--heldout-only",action="store_true")
     args = parser.parse_args()
     try:
-        print(json.dumps(convert(args.source,args.review,args.mapping,args.output),indent=2))
+        print(json.dumps(convert(args.source,args.review,args.mapping,args.output,heldout_only=args.heldout_only),indent=2))
     except (InputError,OSError,ValueError) as exc:
         parser.error(str(exc))

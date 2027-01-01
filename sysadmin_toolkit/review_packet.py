@@ -83,7 +83,7 @@ def make_packet(source, shortlist, mapping, output, *, offset=0, limit=100):
     return {"candidates": len(records), "approved": 0, "offset": offset, "limit": limit}
 
 
-def merge_approved_batches(inputs, output):
+def merge_approved_batches(inputs, output, *, heldout_only=False):
     """Combine only explicit approvals; recheck all IDs, groups and split coverage."""
     output = Path(output)
     if output.exists() or output.is_symlink():
@@ -96,7 +96,7 @@ def merge_approved_batches(inputs, output):
             writer.writeheader()
             for source in inputs:
                 writer.writerows(rows(source, REVIEW_FIELDS))
-        reviewed = read_review(stage)
+        reviewed = read_review(stage, heldout_only=heldout_only)
         # Exclusive destination creation avoids replacing an existing review.
         with output.open("xb") as handle:
             handle.write(stage.read_bytes())

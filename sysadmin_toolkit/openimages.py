@@ -9,7 +9,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from .core import InputError
-from .dataset import LICENSES, SPLITS, validate_dataset
+from .dataset import LICENSES, SPLITS, HELDOUT_SPLITS, validate_dataset
 from .model_manifest import CUSTOM_KINDS, sha256_file
 
 UPSTREAM = {"train": "train", "val": "validation", "test": "test"}
@@ -32,12 +32,13 @@ def rows(path, fields):
             yield row
 
 
-def read_review(path):
-    reviewed = {split: {} for split in SPLITS}
+def read_review(path, *, heldout_only=False):
+    splits = HELDOUT_SPLITS if heldout_only else SPLITS
+    reviewed = {split: {} for split in splits}
     seen, groups = set(), {}
     for row in rows(path, REVIEW_FIELDS):
         image_id, split, group = (row[k].strip() for k in ("image_id", "split", "source_group"))
-        if (not re.fullmatch(r"[0-9a-f]{16}", image_id) or split not in SPLITS or image_id in seen
+        if (not re.fullmatch(r"[0-9a-f]{16}", image_id) or split not in splits or image_id in seen
                 or not group or len(group) > 500 or not re.fullmatch(r"[a-f0-9]{64}", row["sha256"])
                 or row["license_id"] not in LICENSES - {"OWN-AUTHORIZED"} or row["approved"] != "yes"):
             raise InputError("Invalid, duplicate or unapproved image review")
@@ -46,7 +47,7 @@ def read_review(path):
         groups[group] = split
         seen.add(image_id)
         reviewed[split][image_id] = {**row, "source_group": group}
-    if any(not reviewed[s] for s in SPLITS):
+    if any(not reviewed[s] for s in splits):
         raise InputError("Every split requires approved images")
     return reviewed
 
@@ -111,20 +112,20 @@ def read_boxes(path, reviewed, mapping):
     return boxes
 
 
-def convert(source, review, mapping_file, output):
+def convert(source, review, mapping_file, output, *, heldout_only=False):
     """Export only locally supplied, reviewed images; no downloads or source modifications."""
     from PIL import Image
     source, output = Path(source).resolve(), Path(output).absolute()
     if output.exists() or output.is_symlink() or not output.parent.is_dir():
         raise InputError("Output must be a new directory under an existing parent")
-    reviewed, mapping = read_review(review), read_mapping(mapping_file)
+    reviewed, mapping = read_review(review, heldout_only=heldout_only), read_mapping(mapping_file)
     classes = sorted(mapping.values())
     categories = [{"id": i+1, "name": name} for i, name in enumerate(classes)]
     attribution = []
     with tempfile.TemporaryDirectory(prefix=".inventory-import-", dir=output.parent) as tmp:
         stage = Path(tmp)/"dataset"
         (stage/"annotations").mkdir(parents=True)
-        for split in SPLITS:
+        for split in reviewed:
             upstream = source/UPSTREAM[split]
             metadata = read_metadata(upstream/"metadata.csv", reviewed[split])
             boxes = read_boxes(upstream/"boxes.csv", reviewed[split], mapping)
@@ -155,7 +156,7 @@ def convert(source, review, mapping_file, output):
                     data["annotations"].append({"id":len(data["annotations"])+1, "image_id":i,
                         "category_id":classes.index(name)+1, "bbox":[x,y,w,h], "area":w*h, "iscrowd":0})
             (stage/"annotations"/f"instances_{split}2017.json").write_text(json.dumps(data, ensure_ascii=False, indent=2),encoding="utf-8")
-        audit = validate_dataset(stage)
+        audit = validate_dataset(stage, heldout_only=heldout_only)
         (stage/"attribution.json").write_text(json.dumps({"annotation_source":"Open Images V7", "annotation_license":"CC-BY-4.0",
             "annotation_url":"https://storage.googleapis.com/openimages/web/download_v7.html", "changes":"Selected classes/images; converted normalized boxes to COCO pixel coordinates; images copied unchanged.",
             "images":attribution},ensure_ascii=False,indent=2),encoding="utf-8")

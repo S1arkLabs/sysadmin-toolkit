@@ -13,10 +13,11 @@ if __name__ == "__main__":
     parser.add_argument("--output",type=Path,required=True)
     parser.add_argument("--max-comparisons",type=int,default=2_000_000)
     parser.add_argument("--max-pairs",type=int,default=5000)
+    parser.add_argument("--heldout-only",action="store_true")
     args=parser.parse_args()
     try:
         if args.output.exists(): raise InputError("Choose a new report filename")
-        report=scan(args.dataset,max_comparisons=args.max_comparisons,max_pairs=args.max_pairs)
+        report=scan(args.dataset,max_comparisons=args.max_comparisons,max_pairs=args.max_pairs,heldout_only=args.heldout_only)
         with args.output.open("x",encoding="utf-8") as handle:
             json.dump(report,handle,ensure_ascii=False,indent=2)
         print(json.dumps({key:report[key] for key in ("complete","comparisons","requires_review","dataset_sha256")}|{"candidate_pairs":len(report["pairs"])},indent=2))

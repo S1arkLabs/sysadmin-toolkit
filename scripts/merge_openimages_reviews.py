@@ -11,8 +11,9 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", required=True, type=Path)
     parser.add_argument("inputs", nargs="+", type=Path)
+    parser.add_argument("--heldout-only",action="store_true")
     args = parser.parse_args()
     try:
-        print(json.dumps(merge_approved_batches(args.inputs, args.output), indent=2))
+        print(json.dumps(merge_approved_batches(args.inputs, args.output, heldout_only=args.heldout_only), indent=2))
     except (InputError, OSError, ValueError) as exc:
         parser.error(str(exc))

@@ -58,6 +58,27 @@ image was tested. The combined approach may suppress genuinely overlapping
 objects or favor particular prompts. It needs real validation.
 Never extrapolate from one image. No corporate data belongs in Kaggle or GitHub.
 
+## Held-out-only feasibility benchmark (no custom model training)
+
+When evaluating only the pretrained detector, collect and individually review
+validation and test images first. Preserve upstream splits and full target
+annotations. Export reviewed batches with the following explicit mode:
+
+```sh
+python scripts/merge_openimages_reviews.py --heldout-only --output private/heldout-review.csv private/approved-001.csv private/approved-002.csv
+python scripts/import_openimages.py --heldout-only --source private/openimages --mapping private/mapping.json --review private/heldout-review.csv --output private/heldout-coco
+python scripts/audit_inventory_duplicates.py --heldout-only private/heldout-coco --output private/heldout-duplicates.json
+python training/benchmark_pretrained.py --heldout-only --model-dir models/grounding-dino-tiny --device cuda --dataset private/heldout-coco --split val --output reports/dino-val.json
+```
+
+If duplicate candidates exist, resolve them and pass `--duplicate-review` with
+that exact dataset's review JSON. Freeze prompts and thresholds on validation
+before the test run. The test corpus must contain no train split. This mode
+cannot be used to train YOLOX or evaluate a YOLOX model bound to a complete
+training dataset; when comparing the models, use the same full dataset and
+hardware. The separate fingerprint prevents a two-split review from being
+accepted for a later three-split corpus.
+
 ## Independent benchmark
 
 Collect rights-reviewed, fully annotated photos and use the same frozen
