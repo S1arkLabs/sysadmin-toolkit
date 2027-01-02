@@ -1,7 +1,6 @@
 """Disposable HTTPS/PostgreSQL deployment smoke. Only synthetic records and test-owned volumes."""
 import argparse
 import json
-import os
 import re
 import secrets
 import shutil
@@ -14,7 +13,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from scripts.run_inventory_lab import initialize
+from scripts.https_inventory_lab import prepare, compose_command, compose_environment
 
 
 def verify_backup_restore(compose, work, label):
@@ -58,26 +57,10 @@ def verify_backup_restore(compose, work, label):
 def smoke(work, port):
     host = "inventory.test"
     password = secrets.token_urlsafe(24)
-    for name in ("pyproject.toml", "README.md", "LICENSE", ".dockerignore"):
-        shutil.copy2(ROOT / name, work / name)
-    for name in ("deploy", "sysadmin_toolkit"):
-        shutil.copytree(ROOT / name, work / name, ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
-    private = work / "private"
-    initialize(private / "config", password)
-    (private / "models").mkdir()
-    (private / "secrets").mkdir()
-    for name in ("postgres-admin.txt", "inventory-db.txt", "session.txt"):
-        (private / "secrets" / name).write_text(secrets.token_urlsafe(32), encoding="utf-8")
-    # Temporary parent is private; only disposable fixture files need to be
-    # readable by the different non-root container UIDs via the mounts.
-    (private / "config").chmod(0o755)
-    for path in list((private / "config").iterdir()) + list((private / "secrets").iterdir()):
-        path.chmod(0o644)
-    env = dict(os.environ, INVENTORY_HOST=host, INVENTORY_BIND="127.0.0.1",
-               INVENTORY_HTTPS_PORT=str(port), INVENTORY_MODEL="", INVENTORY_MODEL_MANIFEST="",
-               INVENTORY_CATEGORIES_CONFIG="", INVENTORY_OCR_LANG="eng")
-    project = "s1ark-smoke-" + secrets.token_hex(6)
-    command = ["docker", "compose", "-p", project, "-f", str(work / "deploy/compose.yaml")]
+    work = work / "stack"
+    config = prepare(work, password, host=host, port=port, language="eng")
+    env = compose_environment(config)
+    command = compose_command(work, config)
 
     def compose(*args, **kwargs):
         return subprocess.run(command + list(args), cwd=work, env=env, **kwargs)
