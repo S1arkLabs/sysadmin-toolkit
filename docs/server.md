@@ -117,7 +117,8 @@ docker compose -f deploy/compose.yaml config
 docker compose -f deploy/compose.yaml up --build -d
 ```
 
-The proxy defaults to listening on loopback only. Set `INVENTORY_BIND` to
+The proxy defaults to listening on loopback only, port 443. For an isolated
+lab, set `INVENTORY_HTTPS_PORT` to another host port if required. Set `INVENTORY_BIND` to
 the explicitly approved private host IPv4 address for tablet testing.
 Do not publish the WSGI or database ports, expose them through tunnels,
 or publish the app on the internet. Firewall HTTPS to authorized lab devices.
@@ -149,6 +150,24 @@ python -m unittest discover -s tests -p test_postgres.py -v
 
 Never use a workplace database for these tests; test records are retained
 in the disposable database. GitHub CI uses a dedicated PostgreSQL service.
+
+### Disposable HTTPS deployment smoke
+
+On a Linux host with Docker Compose and curl, run:
+
+```sh
+python -m pip install ".[web]"
+python scripts/check_compose_lab.py
+```
+
+This uses a temporary copy of the deployment, synthetic local credentials, a
+randomly named Compose project and test-only database/evidence, bound to
+127.0.0.1:18443 (override with `--port` if needed). It checks a TLS connection
+using the project's temporary Caddy CA, secure cookies, authentication, an IT
+label-only capture in PostgreSQL, original photo retrieval, XLSX and logout.
+The script cleans up only its own disposable project volumes. It never uses a
+real AD, existing private configuration or corporate database. Do not copy
+the test CA or secrets into a real deployment.
 
 ### Upgrade to the pilot outbox
 Back up the registry/database and evidence before upgrading. Startup adds
