@@ -22,7 +22,7 @@
         {% if can_edit %}<a class="nav-link" href="#scan">Photo analysis</a>{% endif %}
         <a class="nav-link" href="#registry">Equipment registry</a>
       </nav>
-      <div class="side-bottom"><span>VISION ENGINES</span><div><i class="indicator {{ 'on' if detector else '' }}"></i>YOLOX-Tiny <small>{{ 'Ready' if detector else 'Not configured' }}</small></div><div><i class="indicator {{ 'on' if ocr else '' }}"></i>Tesseract OCR <small>{{ 'Ready' if ocr else 'Not installed' }}</small></div></div>
+      <div class="side-bottom"><span>VISION ENGINES</span><div><i class="indicator {{ 'on' if detector else '' }}"></i>{{ detector_name }} <small>{{ 'Ready' if detector else 'Not configured' }}</small></div><div><i class="indicator {{ 'on' if ocr else '' }}"></i>Tesseract OCR <small>{{ 'Ready' if ocr else 'Not installed' }}</small></div></div>
     </aside>
     <main>
       <section id="overview" class="overview">
