@@ -91,7 +91,7 @@ def merge_approved_batches(inputs, output, *, heldout_only=False):
     output = Path(output)
     if output.exists() or output.is_symlink():
         raise InputError("Review output already exists")
-    fields = ["image_id", "split", "source_group", "sha256", "license_id", "approved", "negative", "negative_classes"]
+    fields = ["image_id", "split", "source_group", "sha256", "license_id", "approved", "negative", "negative_classes", "license_evidence_url"]
     with tempfile.TemporaryDirectory(prefix=".review-merge-", dir=output.parent) as temp:
         stage = Path(temp) / "merged.csv"
         with stage.open("w", encoding="utf-8", newline="") as handle:
@@ -126,14 +126,16 @@ small,p{line-height:1.5}small{color:#536471}a{color:#12645b;overflow-wrap:anywhe
 #file,#creator{overflow-wrap:anywhere}#notice{color:#7b340b;min-height:1.5em}
 @media(max-width:750px){main{grid-template-columns:1fr}header,main{padding:12px}}
 </style></head>
-<body><header><h1>Photo review</h1><div id="progress"></div><button id="export" class="primary">Export approved CSV</button></header>
+<body><header><h1>Photo review</h1><div id="progress"></div><div class="controls"><button id="export" class="primary">Export approved CSV</button><button id="ledger">Export review log</button></div></header>
 <main><section><img id="photo" alt="Candidate preview"><div class="controls"><button id="toggle">Hide boxes</button><button id="prev">Previous</button><button id="next">Next</button></div><p><small>Preview is resized. Inspect the original at full resolution before approving.</small></p><small id="file"></small></section>
 <section><h2 id="identity"></h2><p id="classes"></p><p><strong id="license"></strong><br><span id="creator"></span></p><p><a id="source" target="_blank" rel="noopener noreferrer">Open original source and license</a></p>
 <label><input type="checkbox" id="rights"> I verified the source and license for this exact photo.</label>
+<label>Verified license evidence URL<input type="text" id="evidence" maxlength="500" placeholder="https://..."></label>
 <label><input type="checkbox" id="privacy"> I inspected the full original: no people, private labels or sensitive details.</label>
-<label><input type="checkbox" id="boxes"> <span id="boxes-label">I verified all target objects and bounding boxes are correct and complete.</span></label>
+<label><input type="checkbox" id="boxes"> <span id="boxes-label">I verified all standalone target assets and bounding boxes are correct and complete.</span></label>
 <label>Physical object / photo session group<input type="text" id="group" maxlength="120" placeholder="e.g. chair-session-001"></label>
-<small>Use the same group for related shots. Related groups must not cross dataset splits.</small>
+<small>Use the same group for related shots. Related groups must not cross dataset splits. Integrated laptop keyboards and screens are not separate inventory assets.</small>
+<label>Review notes / rejection reason<input type="text" id="notes" maxlength="500" placeholder="Reason required to reject"></label>
 <div class="controls"><button id="approve" class="primary">Approve</button><button id="reject">Reject</button></div><p id="notice" role="status"></p><small>Decisions are kept only in this tab. Export before closing or reloading. The packet and CSV are private.</small></section></main>
 <script>
 "use strict";
@@ -141,22 +143,24 @@ const rows=/*DATA*/;
 const $=id=>document.getElementById(id);
 let index=0, marked=true;
 const decisions=new Map();
-const fields=["image_id","split","source_group","sha256","license_id","approved","negative","negative_classes"];
+const fields=["image_id","split","source_group","sha256","license_id","approved","negative","negative_classes","license_evidence_url"];
 function show(){
  const row=rows[index], decision=decisions.get(row.image_id);
  $("photo").src="data:image/jpeg;base64,"+(marked?row.overlay:row.preview);
  $("toggle").textContent=marked?"Hide boxes":"Show boxes";
  $("identity").textContent=row.image_id+" · "+row.split;
  $("classes").textContent=row.negative ? "Negative candidate · check all classes: "+row.negative_classes.join(", ") : row.classes.join(", ");
- $("boxes-label").textContent=row.negative ? "I inspected the entire original and verified that none of the mapped target classes are present." : "I verified all target objects and bounding boxes are correct and complete.";
+ $("boxes-label").textContent=row.negative ? "I inspected the entire original and verified that none of the mapped target classes are present." : "I verified all standalone target assets and bounding boxes are correct and complete.";
  $("license").textContent=row.license_id;
  $("creator").textContent=row.creator;
  $("file").textContent=row.file;
  $("source").href=row.source_url;
  $("group").value=decision?.group||"";
+ $("evidence").value=decision?.evidence||"";
+ $("notes").value=decision?.notes||"";
  ["rights","privacy","boxes"].forEach(id=>$(id).checked=decision?.status==="approved");
  $("notice").textContent=decision?.status||"Not reviewed";
- $("progress").textContent=(index+1)+" / "+rows.length+" · "+[...decisions.values()].filter(d=>d.status==="approved").length+" approved";
+ $("progress").textContent=(index+1)+" / "+rows.length+" · "+[...decisions.values()].filter(d=>d.status==="approved").length+" approved · "+[...decisions.values()].filter(d=>d.status==="rejected").length+" rejected";
  $("prev").disabled=index===0;$("next").disabled=index===rows.length-1;
 }
 function advance(){if(index<rows.length-1)index++;show();}
@@ -164,20 +168,44 @@ $("prev").onclick=()=>{if(index>0){index--;show();}};
 $("next").onclick=()=>{if(index<rows.length-1){index++;show();}};
 $("toggle").onclick=()=>{marked=!marked;$("photo").src="data:image/jpeg;base64,"+(marked?rows[index].overlay:rows[index].preview);$("toggle").textContent=marked?"Hide boxes":"Show boxes";};
 $("approve").onclick=()=>{
- const group=$("group").value.trim(), row=rows[index];
+ const group=$("group").value.trim(), row=rows[index], evidence=$("evidence").value.trim(), notes=$("notes").value.trim();
  if(!["rights","privacy","boxes"].every(id=>$(id).checked)){ $("notice").textContent="Complete all three checks.";return;}
+ try{
+  const url=new URL(evidence);
+  if(!/^https?:\/\//.test(evidence)||evidence.includes("\\")||!["https:","http:"].includes(url.protocol)||!url.hostname||url.username||url.password||evidence.length>500||/\s|[\x00-\x1f\x7f]/.test(evidence))throw Error();
+ }catch{ $("notice").textContent="Enter the verified source/license evidence URL.";return;}
  if(!/^[A-Za-z0-9][A-Za-z0-9._:-]{0,119}$/.test(group)){ $("notice").textContent="Enter a group using 1–120 letters, digits, dots, underscores, colons or hyphens.";return;}
  if(rows.some(r=>r.split!==row.split&&decisions.get(r.image_id)?.status==="approved"&&decisions.get(r.image_id).group===group)){ $("notice").textContent="This group is already approved in another split.";return;}
- decisions.set(row.image_id,{status:"approved",group});advance();
+ decisions.set(row.image_id,{status:"approved",group,evidence,notes});advance();
 };
-$("reject").onclick=()=>{decisions.set(rows[index].image_id,{status:"rejected"});advance();};
+$("reject").onclick=()=>{
+ const notes=$("notes").value.trim();
+ if(!notes){$("notice").textContent="Enter a rejection reason.";return;}
+ decisions.set(rows[index].image_id,{status:"rejected",notes});advance();
+};
+const quoted=v=>'"'+String(v??"").replaceAll('"','""')+'"';
+function saveCSV(columns, data, filename){
+ const csv=[columns.join(","),...data.map(r=>columns.map(k=>quoted(r[k])).join(","))].join("\r\n")+"\r\n";
+ const url=URL.createObjectURL(new Blob([csv],{type:"text/csv;charset=utf-8"}));
+ const a=document.createElement("a");a.href=url;a.download=filename;a.click();setTimeout(()=>URL.revokeObjectURL(url),2000);
+}
+function approvedRow(r){
+ const d=decisions.get(r.image_id);
+ return {...r,source_group:d.group,approved:"yes",negative:r.negative?"yes":"no",negative_classes:r.negative?r.negative_classes.join(";"):"",license_evidence_url:d.evidence};
+}
+// Protect human review notes from spreadsheet formula execution.
+const safeNotes=v=>/^[\s]*[=+@-]|^[\t\r\n]/.test(v)?"'"+v:v;
+$("ledger").onclick=()=>{
+ const columns=["image_id","split","sha256","license_id","decision","source_group","license_evidence_url","notes"];
+ saveCSV(columns,rows.map(r=>{
+  const d=decisions.get(r.image_id);
+  return {...r,decision:d?.status||"pending",source_group:d?.group||"",license_evidence_url:d?.evidence||"",notes:safeNotes(d?.notes||"")};
+ }),"review-log.csv");
+};
 $("export").onclick=()=>{
  const approved=rows.filter(r=>decisions.get(r.image_id)?.status==="approved");
  if(!approved.length){$("notice").textContent="No approved photos to export.";return;}
- const quoted=v=>'"'+String(v).replaceAll('"','""')+'"';
- const csv=[fields.join(","),...approved.map(r=>fields.map(k=>quoted(k==="source_group"?decisions.get(r.image_id).group:k==="approved"?"yes":k==="negative"?(r.negative?"yes":"no"):k==="negative_classes"?(r.negative?r.negative_classes.join(";"):""):r[k])).join(","))].join("\r\n")+"\r\n";
- const url=URL.createObjectURL(new Blob([csv],{type:"text/csv;charset=utf-8"}));
- const a=document.createElement("a");a.href=url;a.download="approved-review.csv";a.click();setTimeout(()=>URL.revokeObjectURL(url),2000);
+ saveCSV(fields,approved.map(approvedRow),"approved-review.csv");
 };
 show();
 </script></body></html>"""

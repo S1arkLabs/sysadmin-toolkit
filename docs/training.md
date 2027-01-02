@@ -139,6 +139,15 @@ negatives; COCO validation rejects unmarked zero-annotation images and
 contradictory markers. Each split still needs positive examples of all classes.
 Manually assembled COCO datasets follow the same marker contract.
 
+### Standalone inventory taxonomy
+
+Review objects as separate physical assets, not arbitrary image regions.
+Integrated laptop keyboards/screens are part of the laptop, not separately
+counted keyboard/monitor assets. A chest of drawers is not a desk. Reject an
+unmodified upstream annotation that conflicts with these definitions; do not
+silently remove an annotation. A separately re-annotated corpus must retain
+provenance and undergo a new full review.
+
 ### Optional offline visual review
 
 After downloading candidate JPEGs, generate a private HTML packet with previews,
@@ -155,7 +164,13 @@ python scripts/prepare_openimages_review.py --source private/openimages \
   --output private/review-001.html --offset 0 --limit 100
 ```
 
-Export approved rows before closing the tab (review state is not persistent).
+Export approved rows and the review log before closing the tab (review state is
+not persistent). The log includes pending/rejected decisions, exact image
+hashes, and rejection reasons. It is not accepted as an approval CSV. New UI
+approvals require a verified source/license evidence URL; older CSVs without
+that field remain accepted for compatibility. The importer retains provided
+evidence in COCO attribution. A URL is a record of the review, not automated
+verification that the license is valid.
 Repeat with offset 100, etc. Rename exported batches to unique names. Merge
 the approved CSVs when all splits have been reviewed:
 

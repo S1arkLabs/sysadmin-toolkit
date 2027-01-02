@@ -44,16 +44,31 @@ def main():
             page.locator("#"+key).check()
         page.locator("#group").fill("chair-session-1")
         page.locator("#approve").click()
+        assert "evidence URL" in page.locator("#notice").inner_text()
+        page.locator("#evidence").fill("https://example.invalid/license-1")
+        page.locator("#approve").click()
         assert "1 approved" in page.locator("#progress").inner_text()
         assert "none of the mapped target classes" in page.locator("#boxes-label").inner_text()
         for key in ("rights","privacy","boxes"):
             page.locator("#"+key).check()
         page.locator("#group").fill("chair-session-1")
+        page.locator("#evidence").fill("https://example.invalid/license-2")
         page.locator("#approve").click()
         assert "another split" in page.locator("#notice").inner_text()
         page.locator("#group").fill("chair-session-2")
         page.locator("#approve").click()
         page.locator("#reject").click()
+        assert "rejection reason" in page.locator("#notice").inner_text()
+        page.locator("#notes").fill("=not a standalone asset")
+        page.locator("#reject").click()
+        with page.expect_download() as log:
+            page.locator("#ledger").click()
+        ledger = Path(work)/"ledger.csv"
+        log.value.save_as(ledger)
+        with ledger.open(newline="", encoding="utf-8") as stream:
+            decisions = list(csv.DictReader(stream))
+        assert [r["decision"] for r in decisions] == ["approved", "approved", "rejected"]
+        assert decisions[-1]["notes"] == "'=not a standalone asset"
         with page.expect_download() as download:
             page.locator("#export").click()
         output = Path(work)/"review.csv"
@@ -65,6 +80,7 @@ def main():
         assert rows[0]["sha256"]=="1"*64
         assert [r["negative"] for r in rows] == ["no", "yes"]
         assert [r["negative_classes"] for r in rows] == ["", "chair"]
+        assert [r["license_evidence_url"] for r in rows] == ["https://example.invalid/license-1", "https://example.invalid/license-2"]
         assert not errors, errors
         assert not any(url.startswith(("http:","https:")) for url in requests), requests
         assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")

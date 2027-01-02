@@ -197,6 +197,25 @@ class ImportTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "missing or duplicate"):
             self.run_import()
 
+    def test_license_evidence_preserved_in_merge_and_attribution(self):
+        from sysadmin_toolkit.review_packet import merge_approved_batches
+        evidence = "https://example.invalid/independent-license"
+        self.write(self.review, [{**r, "license_evidence_url":evidence} for r in self.approved])
+        merged = self.root / "evidence-merged.csv"
+        merge_approved_batches([self.review], merged)
+        convert(self.root, merged, self.mapping, self.out)
+        data = json.loads((self.out/"attribution.json").read_text())
+        self.assertTrue(all(i["license_evidence_url"] == evidence for i in data["images"]))
+
+    def test_invalid_license_evidence_rejected(self):
+        for evidence in ("javascript:alert(1)", "https://user:pass@example.invalid/",
+                         "https://example.invalid/ bad", "https:example.invalid", "=1+1"):
+            with self.subTest(evidence=evidence):
+                self.write(self.review, [{**r, "license_evidence_url":evidence} for r in self.approved])
+                with self.assertRaisesRegex(ValueError, "evidence URL"):
+                    self.run_import()
+                self.assertFalse(self.out.exists())
+
     def test_hash_mismatch(self):
         self.modify(self.review,"sha256","a"*64)
         with self.assertRaisesRegex(ValueError,"SHA-256 mismatch"):self.run_import()
