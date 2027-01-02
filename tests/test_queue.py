@@ -55,6 +55,36 @@ class QueueTests(unittest.TestCase):
         self.assertTrue(self.app.extensions["inventory_job_tick"]())
         self.assertEqual(self.client.get("/api/capture").json[0]["status"],"pending")
 
+    def test_multiple_candidates_are_reviewable_without_guessing(self):
+        for detections, expected_kind in (
+            ([{"kind":"chair"},{"kind":"desk"}], "other"),
+            ([{"kind":"chair"},{"kind":"chair"}], "chair"),
+        ):
+            with self.subTest(detections=detections), patch.object(
+                DemoDetector,"detect",return_value={"detections":detections}
+            ):
+                upload=self.client.post("/api/capture/queue",headers=self.headers,
+                    data={"site_id":"demo","capture_mode":"ordinary","no_label":"true",
+                          "overview":(io.BytesIO((ROOT/"examples/workspace-cc0.jpg").read_bytes()),"a.jpg")})
+                self.assertEqual(upload.status_code,201,upload.json)
+                self.assertTrue(self.app.extensions["inventory_job_tick"]())
+                row=next(r for r in self.client.get("/api/capture").json if r["id"]==upload.json["id"])
+                self.assertEqual((row["status"],row["kind"],row["quantity"]),("pending",expected_kind,"1"))
+                self.assertTrue(row["job_error"])
+                self.assertEqual(self.client.get("/api/assets").json,[])
+                if expected_kind=="other":
+                    self.assertEqual(row["name"],"")
+                    self.assertIn("chair, desk",row["job_error"])
+
+    def test_no_candidates_remains_failed(self):
+        with patch.object(DemoDetector,"detect",return_value={"detections":[]}):
+            upload=self.client.post("/api/capture/queue",headers=self.headers,
+                data={"site_id":"demo","capture_mode":"ordinary","no_label":"true",
+                      "overview":(io.BytesIO((ROOT/"examples/workspace-cc0.jpg").read_bytes()),"a.jpg")})
+            self.assertEqual(upload.status_code,201,upload.json)
+            self.assertTrue(self.app.extensions["inventory_job_tick"]())
+            self.assertEqual(self.client.get("/api/capture").json[0]["status"],"failed")
+
     def test_password_lines_not_in_ocr_or_description(self):
         from sysadmin_toolkit.vision import Word, match_photo, extract_label_fields
         words=[Word(t,99,(0,0,10,10),(1,1,1,n)) for n,line in enumerate([
