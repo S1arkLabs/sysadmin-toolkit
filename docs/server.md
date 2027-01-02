@@ -93,6 +93,54 @@ record even when the asset already exists.
 
 ## HTTPS Compose lab
 
+### Quick synthetic HTTPS lab
+
+On a Linux host or a supported Docker Desktop environment, first verify that
+the active Docker context belongs to your authorized test host. The helper
+creates a fresh copy under ignored `private/https-lab`, two fictional branches,
+a local demo account and three independent random secrets. It does not import
+existing configuration, credentials, data or models. In Windows, explicitly
+restrict the lab directory with NTFS permissions; POSIX permissions alone
+do not protect files on every host filesystem.
+
+From the repository root:
+
+```sh
+python -m pip install ".[web]"
+python scripts/https_inventory_lab.py prepare
+python scripts/https_inventory_lab.py up
+python scripts/https_inventory_lab.py cert
+```
+
+The default binds only to loopback on port 18443. Enter a new test-only
+password at the interactive prompt. Set lab DNS (or a local hosts entry) so
+`inventory.test` resolves to the lab host, and trust only the generated public
+root certificate (`private/https-lab/root.crt`) on authorized test devices.
+Compare its fingerprint through a trusted channel before installation.
+Open `https://inventory.test:18443/capture?lang=ru` and sign in as
+`demo-admin`. If certificate export runs before Caddy has initialized its CA,
+retry after the proxy is ready.
+
+For tablet testing, choose the actual approved private host IPv4 at **first**
+preparation, e.g. `prepare --bind 192.168.56.10` (fictional example).
+Resolve the same .test DNS name to that address on the tablet, and firewall
+the HTTPS port to the test devices. Do not bind to all interfaces or publish to
+the internet. The helper rejects public and wildcard bind addresses; it
+does not configure DNS, firewall or tablet certificate trust for you.
+
+```sh
+python scripts/https_inventory_lab.py down
+```
+
+Stops only the generated Compose project; database/CA volumes are preserved.
+The helper refuses to overwrite an existing lab; rerun `up` for the same
+snapshot. For code updates or a fresh configuration, use a separately
+prepared lab rather than discarding unsynced or unbacked-up evidence.
+Default recognition is local bilingual OCR; detector weights are optional
+and not included. Live AD is configured separately in the AD/LDAPS section above.
+
+### Manual deployment configuration
+
 Use a supported Docker Compose environment without rebooting a host
 unexpectedly. From the repository root, create a private directory structure:
 
