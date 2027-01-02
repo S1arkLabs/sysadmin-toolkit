@@ -2,7 +2,7 @@
 FROM ubuntu:24.04
 ENV DEBIAN_FRONTEND=noninteractive
 RUN apt-get update && apt-get install -y --no-install-recommends \
-    samba-ad-dc samba-common-bin openssl python3 python3-venv ca-certificates \
+    samba-ad-dc samba-ad-provision samba-common-bin openssl iproute2 python3 python3-venv ca-certificates \
     && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
 COPY pyproject.toml README.md LICENSE ./

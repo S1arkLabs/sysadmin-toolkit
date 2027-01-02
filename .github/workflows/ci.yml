@@ -105,4 +105,4 @@ jobs:
       - name: Test real LDAPS and application roles
         # Samba's SYSVOL ACL provisioning requires capability for security xattrs.
         # No host mounts, no exposed ports, no external network, no persistent volume.
-        run: docker run --rm --network none --cap-add SYS_ADMIN --hostname dc.inventory.test -e S1ARK_ISOLATED_SAMBA=1 s1ark-samba-lab
+        run: docker run --rm --network none --cap-add SYS_ADMIN --cap-add NET_ADMIN --hostname dc.inventory.test -e S1ARK_ISOLATED_SAMBA=1 s1ark-samba-lab

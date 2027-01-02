@@ -53,10 +53,16 @@ def provision(work, passwords, admin_password):
     private_values = [admin_password, *passwords.values()]
     # The package installs a default non-AD config. Never do this outside the
     # fresh, networkless test container (checked before calling this function).
+    # Samba excludes loopback when discovering a DC address. Add a dummy
+    # interface wholly inside the networkless namespace; it has no peer or
+    # gateway, and cannot reach the host or external networks.
+    run_command(["ip", "link", "add", "lab0", "type", "dummy"], private_values)
+    run_command(["ip", "addr", "add", "192.0.2.10/32", "dev", "lab0"], private_values)
+    run_command(["ip", "link", "set", "lab0", "up"], private_values)
     SMB.unlink(missing_ok=True)
     run_command(["samba-tool", "domain", "provision", "--realm=INVENTORY.TEST",
                  "--domain=INVENTORY", "--server-role=dc", "--dns-backend=SAMBA_INTERNAL",
-                 "--host-name=dc", "--host-ip=127.0.0.1",
+                 "--host-name=dc", "--host-ip=192.0.2.10",
                  "--adminpass=" + admin_password], private_values)
     ca, key = work / "ca.pem", work / "server.key"
     cert = work / "server.pem"
@@ -72,7 +78,7 @@ def provision(work, passwords, admin_password):
                  "-keyout", str(work / "untrusted.key"), "-out", str(wrong_ca)], private_values)
     config = SMB.read_text(encoding="utf-8")
     config = config.replace("[global]", "[global]\n"
-                            "    interfaces = lo\n    bind interfaces only = yes\n"
+                            "    interfaces = lo lab0\n    bind interfaces only = yes\n"
                             "    tls enabled = yes\n"
                             f"    tls cafile = {ca}\n    tls certfile = {cert}\n"
                             f"    tls keyfile = {key}\n"

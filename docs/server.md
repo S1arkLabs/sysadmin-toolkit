@@ -246,14 +246,15 @@ defense in depth, not a substitute for authorization.
 The CI job `samba-ad` provisions a fresh synthetic Samba Active Directory
 domain controller in a disposable Docker container, with no external network,
 published ports, host mounts or persistent storage. The test image installs
-Samba from Ubuntu packages; the runtime container has only loopback networking.
-The additional SYS_ADMIN capability is scoped to this disposable CI container
-for Samba SYSVOL security attributes. Do not run it on a production host.
+Samba from Ubuntu packages; the runtime container starts with only loopback networking.
+The disposable container adds a dummy interface without a peer or gateway for
+Samba address discovery. SYS_ADMIN is used for SYSVOL security attributes and
+NET_ADMIN only for this internal dummy interface. Do not run it on a production host.
 The test refuses to provision outside an explicitly isolated Docker container.
 
 ```sh
 docker build -f deploy/Dockerfile.samba-lab -t s1ark-samba-lab .
-docker run --rm --network none --cap-add SYS_ADMIN --hostname dc.inventory.test -e S1ARK_ISOLATED_SAMBA=1 s1ark-samba-lab
+docker run --rm --network none --cap-add SYS_ADMIN --cap-add NET_ADMIN --hostname dc.inventory.test -e S1ARK_ISOLATED_SAMBA=1 s1ark-samba-lab
 ```
 
 All credentials are randomly generated for the single run; do not use
