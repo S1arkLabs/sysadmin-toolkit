@@ -1,30 +1,35 @@
 # SysAdmin Toolkit
 
-Offline, review-first tools for IT administrators managing Windows endpoints,
-Active Directory and mixed device inventories. No credentials, network scan or directory connection. The core has no runtime dependencies; optional local vision uses Tesseract and YOLOX-Tiny via ONNX Runtime.
+**Inventory AI by S1arkLabs** — photo-based asset inventory for phones and
+tablets, with local recognition, human review and a central equipment registry.
+The repository also includes standalone, read-only sysadmin utilities for AD OU
+planning and CSV inventory comparison.
 
 [Русская документация](docs/README.ru.md) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md)
 
-## What works in v0.4.0
+## Inventory workflow
 
-- **AD OU planner:** map a computer naming convention to site and role OUs;
-  export move candidates, existing placements and exceptions for human review.
-- **Inventory diff:** compare two CSV snapshots by stable asset ID; detect
-  additions, missing entries, changes of location, address, name or device type.
-- **Inventory Vision:** local LSTM OCR reads photographed asset labels and
-  proposes matches by exact asset ID or explicitly labeled manufacturer serial.
-  [Installation and usage](docs/vision.md).
-- **Inventory Detect:** detect laptops, display candidates, mice, keyboards and
-  phones with local YOLOX-Tiny object detection; review bounding boxes and counts.
-  [Installation and usage](docs/detection.md).
-- **Inventory AI web dashboard:** local photo analysis, reviewable bounding
-  boxes, persistent SQLite equipment registry, editing, search, CSV and XLSX
-  exports. [Web setup and limitations](docs/web.md).
-- JSON output for automation; spreadsheet-friendly CSV for AD plans.
+- **IT equipment:** photograph the label, select usage and working condition,
+  then confirm or correct recognized fields. No overview photo required.
+- **Other property:** overview plus inventory label, optional extra evidence;
+  an explicit no-label option and a group quantity workflow are available.
+- **Review:** processing, pending review, failed and confirmed states; original
+  images beside editable asset ID, serial, manufacturer, model and description.
+- **Location:** branch-level GPS or manual selection; optional room QR codes.
+- **Registry:** search and edit records, capture history, CSV/XLSX exports,
+  campaign baseline and reconciliation reports.
+- **Deployment candidate:** local accounts or AD/LDAPS, role-based access,
+  PostgreSQL and HTTPS. Batch captures have a recoverable operator-bound outbox.
 
-This is an offline planner, not an AD management console. It does not apply
-moves, check OU existence, resolve LDAP distinguished names, deploy agents,
-detect printers over the network, or save user passwords.
+Local recognition uses Tesseract OCR and optional barcode decoding. YOLOX-Tiny
+and opt-in Grounding DINO are available for overview photos; no detector is
+needed for label-only capture. Recognition never decides physical condition or
+confirms assets on behalf of an employee.
+
+**Pilot status:** automated SQLite, PostgreSQL, Chromium and HTTPS Compose
+checks exist. Live AD, a physical tablet and organization-specific deployment
+acceptance remain pending. See [mobile capture](docs/mobile-capture.md),
+[server setup](docs/server.md) and [pilot checklist](https://github.com/S1arkLabs/sysadmin-toolkit/issues/10).
 
 ## Inventory AI quick demo (no GPU or domain required)
 
@@ -43,7 +48,7 @@ languages are installed. Manual capture works without OCR or an object detector.
 Do not expose the demo to a LAN; use the [HTTPS lab guide](docs/server.md)
 for tablet and AD testing. Use only synthetic data.
 
-## Quick start
+## Standalone administrative tools
 
 Python 3.10+; run from the repository root (no installation required).
 
@@ -119,15 +124,4 @@ Additional Linux jobs test detector preprocessing, decoding, and the web registr
 and the externally downloaded model. Optional local installation:
 `python -m pip install .`. License: MIT.
 
-Roadmap: IT-specific object detection training (printers, PCs, servers, network equipment) and QR scanning, validated AD lab integration, thin-client setup profiles without
-credentials, and deployment planning for remote-management agents.
-
-### Mobile capture (development)
-
-The mobile single-label, two-photo and group capture development prototype is documented in
-[docs/mobile-capture.md](docs/mobile-capture.md). It is local-only and is
-not yet an authenticated corporate service.
-
-Authenticated deployment candidate: [docs/server.md](docs/server.md).
-
-Custom model training and Kaggle: [docs/training.md](docs/training.md).
+Next: validate the authenticated deployment on a physical tablet and isolated AD, then gather pilot feedback. Further model training is deferred until a specific recognition gap is observed. [Optional model development](docs/training.md).
