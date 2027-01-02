@@ -17,6 +17,44 @@ sys.path.insert(0, str(ROOT))
 from scripts.run_inventory_lab import initialize
 
 
+def verify_backup_restore(compose, work, label):
+    """Restore a real PostgreSQL custom dump without modifying the source DB."""
+    archive = work / "inventory.dump"
+    with archive.open("xb") as output:
+        compose("exec", "-T", "db", "pg_dump", "-U", "postgres",
+                "--format=custom", "inventory", stdout=output, check=True, timeout=60)
+    if not archive.stat().st_size:
+        raise RuntimeError("Empty PostgreSQL backup")
+
+    # This database exists only inside the randomly named smoke-test stack.
+    # No --clean or destructive replacement of the original database.
+    compose("exec", "-T", "db", "createdb", "-U", "postgres",
+            "--owner=inventory", "inventory_restore", check=True, timeout=30)
+    with archive.open("rb") as source:
+        compose("exec", "-T", "db", "pg_restore", "-U", "postgres",
+                "--dbname=inventory_restore", "--exit-on-error", "--single-transaction",
+                stdin=source, check=True, timeout=60)
+
+    def query(database, sql):
+        result = compose("exec", "-T", "db", "psql", "-U", "postgres",
+                         "-d", database, "-X", "-qAt", "-v", "ON_ERROR_STOP=1",
+                         "-c", "SET ROLE inventory; " + sql,
+                         capture_output=True, check=True, timeout=30)
+        return result.stdout.strip()
+
+    # Compare complete rows, including original evidence BYTEA and metadata.
+    for table in ("assets", "observations"):
+        sql = f"SELECT row_to_json(t)::text FROM {table} AS t ORDER BY 1"
+        original = query("inventory", sql)
+        restored = query("inventory_restore", sql)
+        if not original or original != restored:
+            raise RuntimeError(f"Restored {table} differ from source")
+    photo_hex = query("inventory_restore", "SELECT encode(label, 'hex') FROM observations")
+    if bytes.fromhex(photo_hex.decode("ascii")) != label:
+        raise RuntimeError("Restored label does not match the original image")
+    print("PASS: PostgreSQL backup restored in separate database; registry and evidence verified")
+
+
 def smoke(work, port):
     host = "inventory.test"
     password = secrets.token_urlsafe(24)
@@ -109,6 +147,7 @@ def smoke(work, port):
         request("/api/logout", "-X", "POST", "-H", token)
         request("/api/assets", expected=401)
         print("PASS: verified TLS, secure cookie, login, PostgreSQL capture, evidence, XLSX, logout")
+        verify_backup_restore(compose, work, label.read_bytes())
     finally:
         # Only the randomly named project and its disposable volumes are removed.
         compose("down", "--volumes", "--remove-orphans", check=True, timeout=90)

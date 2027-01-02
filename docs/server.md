@@ -165,6 +165,12 @@ randomly named Compose project and test-only database/evidence, bound to
 127.0.0.1:18443 (override with `--port` if needed). It checks a TLS connection
 using the project's temporary Caddy CA, secure cookies, authentication, an IT
 label-only capture in PostgreSQL, original photo retrieval, XLSX and logout.
+It also creates a PostgreSQL custom-format backup, restores it into a new
+database in the same disposable stack (without replacing the source), and
+compares complete registry/observation rows and original photo bytes as the
+restricted application role. This is a database round-trip, not a full disaster
+recovery rehearsal: test configuration, secrets, TLS material, retention and
+recovery onto a separate host before a real deployment.
 The script cleans up only its own disposable project volumes. It never uses a
 real AD, existing private configuration or corporate database. Do not copy
 the test CA or secrets into a real deployment.
