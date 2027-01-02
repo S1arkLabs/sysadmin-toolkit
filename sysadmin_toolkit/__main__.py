@@ -49,7 +49,10 @@ def main(argv=None):
     detect.add_argument("--ocr-lang", default="eng")
     web = commands.add_parser("web", help="Run the local inventory web dashboard")
     web.add_argument("--database", type=Path, default=Path("private/inventory.sqlite3"))
-    web.add_argument("--model", type=Path, help="Pinned YOLOX-Tiny model for optional detection")
+    backends = web.add_mutually_exclusive_group()
+    backends.add_argument("--model", type=Path, help="Pinned YOLOX-Tiny model for optional detection")
+    backends.add_argument("--grounding-model-dir", type=Path, help="Pinned local Grounding DINO snapshot (pilot)")
+    web.add_argument("--grounding-device", choices=("cpu", "cuda"), default="cpu")
     web.add_argument("--postgres", action="store_true", help="Use PostgreSQL via SYSADMIN_DATABASE_URL")
     web.add_argument("--auth-config", type=Path, help="Local authentication configuration JSON")
     web.add_argument("--ocr-lang", default="eng", help="Installed Tesseract languages, e.g. eng+rus")
@@ -71,7 +74,7 @@ def main(argv=None):
             dsn = os.getenv("SYSADMIN_DATABASE_URL") if args.postgres else None
             if args.postgres and not dsn:
                 raise InputError("Set SYSADMIN_DATABASE_URL for PostgreSQL")
-            run_web(args.database, args.model, port=args.port, import_csv=args.import_csv, sites=args.sites, auth_config=args.auth_config, postgres_dsn=dsn, model_manifest=args.model_manifest,categories=args.categories,ocr_lang=args.ocr_lang)
+            run_web(args.database, args.model, port=args.port, import_csv=args.import_csv, sites=args.sites, auth_config=args.auth_config, postgres_dsn=dsn, model_manifest=args.model_manifest,categories=args.categories,ocr_lang=args.ocr_lang,grounding_model_dir=args.grounding_model_dir,grounding_device=args.grounding_device)
             return 0
         if args.command == "ad-plan":
             policy, pattern = load_policy(args.policy)

@@ -178,7 +178,7 @@ def excel_file(rows):
     return data
 
 
-def create_app(database, model=None, *, import_csv=None, detector=None, sites=None, auth_config=None, postgres_dsn=None, server_config=None, model_manifest=None, start_worker=False, categories=None, ocr_lang="eng"):
+def create_app(database, model=None, *, import_csv=None, detector=None, sites=None, auth_config=None, postgres_dsn=None, server_config=None, model_manifest=None, start_worker=False, categories=None, ocr_lang="eng", grounding_model_dir=None, grounding_device="cpu"):
     """Create the local app or explicitly configured secure server. Model weights remain external and verified."""
     app = Flask(__name__)
     app.secret_key = secrets.token_bytes(32)
@@ -193,6 +193,11 @@ def create_app(database, model=None, *, import_csv=None, detector=None, sites=No
         app.config.update(SESSION_COOKIE_SECURE=True, TRUSTED_HOSTS=[server_config["host"]])
         # Only the single private reverse proxy may reach this WSGI server.
         app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1)
+    if grounding_model_dir and (model or model_manifest or detector is not None):
+        raise InputError("Choose exactly one detector backend")
+    if grounding_model_dir:
+        from .grounding import GroundingWebDetector
+        detector = GroundingWebDetector(grounding_model_dir, grounding_device)
     registry = Registry(database, postgres_dsn=postgres_dsn)
     if import_csv:
         registry.seed(import_csv)
@@ -251,7 +256,7 @@ def create_app(database, model=None, *, import_csv=None, detector=None, sites=No
     def dashboard():
         session.setdefault("csrf", secrets.token_hex(32))
         return render_template("inventory.html", csrf=session["csrf"], version=__version__,
-                               detector=engine is not None, ocr=has_ocr, ocr_lang=ocr_lang, kinds=KINDS, identity=g.get("identity"),
+                               detector=engine is not None, detector_name=getattr(engine, "model_name", "Object detection"), ocr=has_ocr, ocr_lang=ocr_lang, kinds=KINDS, identity=g.get("identity"),
                                can_edit=not g.get("identity") or bool(set(g.identity["roles"]) & {"auditor", "admin"}),
                                can_capture=not g.get("identity") or bool(set(g.identity["roles"]) & {"collector", "auditor", "admin"}))
 
@@ -293,7 +298,7 @@ def create_app(database, model=None, *, import_csv=None, detector=None, sites=No
         if not run_detection and not run_ocr:
             raise InputError("Choose at least one analysis method")
         if run_detection and engine is None:
-            raise InputError("YOLOX is not configured; launch with --model")
+            raise InputError("Object detection is not configured; launch with --model or --grounding-model-dir")
         if run_ocr and not has_ocr:
             raise InputError("Tesseract is not installed")
         suffix = Path(photo.filename).suffix.lower()
@@ -332,8 +337,8 @@ def create_app(database, model=None, *, import_csv=None, detector=None, sites=No
     return app
 
 
-def run_web(database, model=None, *, port=8765, import_csv=None, sites=None, auth_config=None, postgres_dsn=None, model_manifest=None,categories=None,ocr_lang="eng"):
+def run_web(database, model=None, *, port=8765, import_csv=None, sites=None, auth_config=None, postgres_dsn=None, model_manifest=None,categories=None,ocr_lang="eng",grounding_model_dir=None,grounding_device="cpu"):
     if not 1024 <= port <= 65535:
         raise InputError("Web port must be between 1024 and 65535")
-    create_app(database, model, import_csv=import_csv, sites=sites, auth_config=auth_config, postgres_dsn=postgres_dsn, model_manifest=model_manifest, start_worker=True,categories=categories,ocr_lang=ocr_lang).run(
+    create_app(database, model, import_csv=import_csv, sites=sites, auth_config=auth_config, postgres_dsn=postgres_dsn, model_manifest=model_manifest, start_worker=True,categories=categories,ocr_lang=ocr_lang,grounding_model_dir=grounding_model_dir,grounding_device=grounding_device).run(
         host="127.0.0.1", port=port, debug=False, use_reloader=False, threaded=True)
