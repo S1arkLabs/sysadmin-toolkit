@@ -23,10 +23,6 @@ PRIVATE_NETS = tuple(ipaddress.ip_network(n) for n in
 
 
 def settings(host, bind, port, language, project):
-    if (not isinstance(host, str) or len(host) > 253 or not host.endswith(".test")
-            or any(not re.fullmatch(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?", label)
-                   for label in host.split("."))):
-        raise InputError("Use a lowercase lab DNS name ending in .test")
     try:
         if not isinstance(bind, str):
             raise ValueError("Invalid address type")
@@ -35,6 +31,20 @@ def settings(host, bind, port, language, project):
         raise InputError("Use an explicit private IPv4 address or 127.0.0.1") from exc
     if str(address) != "127.0.0.1" and not any(address in net for net in PRIVATE_NETS):
         raise InputError("Use an explicit private IPv4 address or 127.0.0.1")
+    # For phones, a certificate for the exact bind IP avoids local DNS setup.
+    # Otherwise accept only an explicitly synthetic .test DNS hostname.
+    if not isinstance(host, str):
+        raise InputError("Use a .test name or the exact private bind IPv4")
+    try:
+        host_address = ipaddress.IPv4Address(host)
+    except ValueError:
+        if (len(host) > 253 or not host.endswith(".test")
+                or any(not re.fullmatch(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?", label)
+                       for label in host.split("."))):
+            raise InputError("Use a lowercase .test name or the exact private bind IPv4")
+    else:
+        if host_address != address:
+            raise InputError("The IP hostname must match the private bind IPv4")
     if type(port) is not int or not 1024 <= port <= 65535:
         raise InputError("Choose an unprivileged HTTPS port")
     if language not in ("eng", "eng+rus"):
@@ -103,7 +113,8 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="action", required=True)
     setup = commands.add_parser("prepare", help="Create fresh private lab files only")
-    setup.add_argument("--host", default="inventory.test")
+    setup.add_argument("--host", default="inventory.test",
+                       help="Synthetic .test hostname or the same private IPv4 as --bind")
     setup.add_argument("--bind", default="127.0.0.1")
     setup.add_argument("--port", type=int, default=18443)
     setup.add_argument("--ocr-lang", choices=("eng", "eng+rus"), default="eng+rus")
