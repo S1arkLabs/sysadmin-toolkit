@@ -40,6 +40,22 @@ def negative_candidate(row):
     return value == "yes"
 
 
+def review_evidence_url(row):
+    """Preserve optional independent rights evidence; reject unsafe URL formats."""
+    value = row.get("license_evidence_url", "")
+    if not value:
+        return ""
+    if not value.startswith(("https://", "http://")) or "\\" in value or len(value) > 500 or any(c.isspace() or ord(c) < 32 or ord(c) == 127 for c in value):
+        raise InputError("Invalid license evidence URL")
+    try:
+        url = urlsplit(value)
+        if url.scheme not in ("http", "https") or not url.hostname or url.username or url.password:
+            raise ValueError("unsafe URL")
+    except ValueError as exc:
+        raise InputError("Invalid license evidence URL") from exc
+    return value
+
+
 def read_review(path, *, heldout_only=False):
     splits = HELDOUT_SPLITS if heldout_only else SPLITS
     reviewed = {split: {} for split in splits}
@@ -59,7 +75,8 @@ def read_review(path, *, heldout_only=False):
         groups[group] = split
         seen.add(image_id)
         reviewed[split][image_id] = {**row, "source_group": group,
-                                     "negative": "yes" if negative_candidate(row) else "no"}
+                                     "negative": "yes" if negative_candidate(row) else "no",
+                                     "license_evidence_url": review_evidence_url(row)}
     if any(not reviewed[s] for s in splits):
         raise InputError("Every split requires approved images")
     return reviewed
@@ -170,6 +187,8 @@ def convert(source, review, mapping_file, output, *, heldout_only=False):
                         "openimages_id": identity}
                 if negative_candidate(reviewed[split][identity]):
                     info["negative_reviewed"] = True
+                if reviewed[split][identity]["license_evidence_url"]:
+                    info["license_evidence_url"] = reviewed[split][identity]["license_evidence_url"]
                 data["images"].append({"id": i, "file_name": filename, "width": width, "height": height, **info})
                 attribution.append({"split": split, "file_name": filename, **info})
                 for name, xmin, xmax, ymin, ymax in sorted(boxes[identity]):
