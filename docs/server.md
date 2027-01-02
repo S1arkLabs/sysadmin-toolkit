@@ -241,6 +241,34 @@ are rejected rather than reading or writing under the new account. This is
 defense in depth, not a substitute for authorization.
 
 
+### Disposable Samba AD integration gate
+
+The CI job `samba-ad` provisions a fresh synthetic Samba Active Directory
+domain controller in a disposable Docker container, with no external network,
+published ports, host mounts or persistent storage. The test image installs
+Samba from Ubuntu packages; the runtime container starts with only loopback networking.
+The disposable container adds a dummy interface without a peer or gateway for
+Samba address discovery. SYS_ADMIN is used for SYSVOL security attributes and
+NET_ADMIN only for this internal dummy interface. Do not run it on a production host.
+The test refuses to provision outside an explicitly isolated Docker container.
+
+```sh
+docker build -f deploy/Dockerfile.samba-lab -t s1ark-samba-lab .
+docker run --rm --network none --cap-add SYS_ADMIN --cap-add NET_ADMIN --hostname dc.inventory.test -e S1ARK_ISOLATED_SAMBA=1 s1ark-samba-lab
+```
+
+All credentials are randomly generated for the single run; do not use
+workplace credentials. The test exercises the real LDAPS client, direct
+and multi-group role mapping, disabled/unassigned accounts, invalid passwords,
+certificate trust and hostname rejection, application sign-in, capture
+attribution, per-operator evidence boundaries, read-only viewer permissions
+and logout. It never uses an existing domain.
+
+This is an AD-compatible integration fixture, **not Microsoft AD acceptance**.
+The live Windows Server AD and physical tablet checks remain required before
+the organization-specific pilot. See the [Samba administration manual](https://www.samba.org/samba/docs/current/man-html/samba-tool.8.html)
+and [TLS parameters](https://www.samba.org/samba/docs/current/man-html/smb.conf.5).
+
 ### Isolated AD acceptance (0.14)
 
 The automated wire test uses a loopback TLS listener with temporary synthetic
