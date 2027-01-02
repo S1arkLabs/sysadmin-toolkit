@@ -1,13 +1,14 @@
-# Mobile inventory capture — development prototype
+# Mobile inventory capture — pilot candidate
 
 ## Run the local demo
 
 ```sh
-python -m pip install ".[web,detection]"
-python -m sysadmin_toolkit web --sites examples/sites.json --model models/yolox_tiny.onnx
+python -m pip install ".[web,labels]"
+python scripts/run_inventory_lab.py
 ```
 
-Open http://127.0.0.1:8765/capture on the same machine. The example branches are
+Set a new test-only password for demo-admin when prompted, then open
+http://127.0.0.1:8765/capture on the same machine. The example branches are
 fictional; their coordinates deliberately do not identify a real business.
 Without a model or Tesseract, the manual two-photo workflow still works.
 
@@ -25,7 +26,7 @@ A private JSON mapping such as `{"special_equipment":"Special equipment"}` can a
 
 ### Campaigns
 
-Auditors/admins open **Campaigns**, choose a branch and UTC date range, and optionally enter assigned authenticated operator IDs (one per line). Empty assignment means all collectors. The baseline is frozen at creation from the registry; legacy records without site IDs match the configured branch name or its room suffix. Collectors select an available campaign from the capture screen. Closing blocks while there are unconfirmed observations, then freezes a JSON report of found, missing, unexpected and quantity mismatches, including confirmed evidence identifiers. Existing assets require auditor confirmation. Closing does not remove or deactivate missing items; stock reconciliation is a human decision. Reports remain unchanged by subsequent registry edits. Spreadsheet campaign exports, multi-branch scheduling, offline sync, and integrated QR remain future work.
+Auditors/admins open **Campaigns**, choose a branch and UTC date range, and optionally enter assigned authenticated operator IDs (one per line). Empty assignment means all collectors. The baseline is frozen at creation from the registry; legacy records without site IDs match the configured branch name or its room suffix. Collectors select an available campaign from the capture screen. Closing blocks while there are unconfirmed observations, then freezes a JSON report of found, missing, unexpected and quantity mismatches, including confirmed evidence identifiers. Existing assets require auditor confirmation. Closing does not remove or deactivate missing items; stock reconciliation is a human decision. Reports remain unchanged by subsequent registry edits. Frozen XLSX campaign exports are available to auditors/admins. Multi-branch scheduling remains future work; offline sync and room QR are described below.
 
 Automated OCR excludes obvious credential-bearing lines on a best-effort basis, not guaranteed redaction. Original evidence remains sensitive and must not be published.
 
@@ -39,33 +40,25 @@ it is an unverified aid, not cryptographic proof of a model run. Exact GPS
 coordinates are not recorded as fields; original images may contain embedded
 EXIF metadata, including GPS, so treat the database as sensitive.
 
-Room QR links can be generated externally with a URL such as
-`http://127.0.0.1:8765/capture?site=demo-a&room=201`. The user must confirm the
-location. A QR code on a door is optional, not a requirement; integrated QR
-generation and scanning will be developed later. GPS and camera capabilities
-require browser permission and a secure context (localhost for this demo).
+A door QR is optional; use the configured plain-text room token described
+below. Camera and GPS require browser permission and a secure context.
 
-## Deployment roadmap
+## Deployment and limitations
 
-The unauthenticated development prototype is intentionally loopback-only. A later opt-in authenticated server candidate is documented in [server.md](server.md). Do not expose it
-to a LAN, a tunnel, or the internet. It records the fixed actor `local-demo`,
-not an authenticated employee. No physical tablet or corporate AD was tested.
+The legacy unauthenticated mode is loopback-only and records a fixed actor
+`local-demo`. The authenticated pilot candidate is documented in [server.md](server.md):
+local accounts or AD/LDAPS, role-based access, HTTPS, PostgreSQL and protected
+evidence access. Do not expose the legacy mode to a LAN, tunnel or internet.
 
-The agreed target has two UI modes: mobile/tablet capture and desktop registry.
-Before any workplace trial, migrate from this single-user Flask/SQLite
-prototype to a production service, with PostgreSQL migrations, protected photo
-storage, HTTPS and authenticated sessions; implement and test LDAPS or a
-trusted identity provider, role-based access, department-scoped authorization,
-rate limits, audited updates and retention/backups. A dedicated service account
-must use least privilege and secrets must stay out of public GitHub. Support a
-local account mode for installations without AD. Use no workplace data for
-public model development. Never create or modify corporate identities without
-separate authorization.
+Before workplace use, validate the actual tablet camera/GPS, directory sign-in
+and roles, storage/retention, firewall rules and recovery on authorized test
+infrastructure. Keep configuration and evidence private; public fixtures are
+synthetic or explicitly licensed. No physical tablet or corporate AD was tested.
 
-Production timestamps should distinguish device capture time (untrusted),
-server receipt time, and confirmation time. Camera files and EXIF are
+Server receipt time is authoritative; device clock, photos and EXIF are
 user-provided evidence, not tamper-proof proof of location or capture time.
-Multilingual label robustness on real labels, mixed orientations, room QR scanning, spreadsheet output of observation history, offline capture and specialized equipment/furniture training are future milestones.
+Real-world label and overview accuracy remains to be assessed with pilot
+feedback; do not treat synthetic regression results as field accuracy.
 
 ## Tests
 
@@ -130,6 +123,6 @@ missing, unexpected, quantity mismatches and confirmed observations.
 Validation: run `python -m unittest discover -s tests -v` and
 `python scripts/check_offline_browser.py` (Playwright Chromium installed).
 PostgreSQL requires a disposable database; never use a corporate database.
-Live AD/HTTPS lab and real model validation remain separate
+Live AD, physical tablet and real model validation remain separate
 [lab task #4](https://github.com/S1arkLabs/sysadmin-toolkit/issues/4) and
 [model task #5](https://github.com/S1arkLabs/sysadmin-toolkit/issues/5).
