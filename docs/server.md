@@ -121,6 +121,20 @@ Open `https://inventory.test:18443/capture?lang=ru` and sign in as
 `demo-admin`. If certificate export runs before Caddy has initialized its CA,
 retry after the proxy is ready.
 
+For a home phone or tablet, use the actual approved private IPv4 as both
+hostname and bind address, for example (fictional address):
+
+```sh
+python scripts/https_inventory_lab.py prepare --host 192.168.1.20 --bind 192.168.1.20
+```
+
+This avoids custom DNS: open `https://192.168.1.20:18443/capture?lang=ru`
+after starting the lab and installing its verified public CA on the test
+device. Do not change VPN, router port forwarding or public firewall rules.
+If the private IP changes, the certificate and binding must be updated in a
+separate test instance; keep unsynced or unbacked-up data intact.
+For a .test DNS deployment, the following alternative applies.
+
 For tablet testing, choose the actual approved private host IPv4 at **first**
 preparation, e.g. `prepare --bind 192.168.56.10` (fictional example).
 Resolve the same .test DNS name to that address on the tablet, and firewall

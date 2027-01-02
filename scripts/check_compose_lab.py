@@ -55,7 +55,7 @@ def verify_backup_restore(compose, work, label):
 
 
 def smoke(work, port):
-    host = "inventory.test"
+    host = "127.0.0.1"
     password = secrets.token_urlsafe(24)
     work = work / "stack"
     config = prepare(work, password, host=host, port=port, language="eng")
@@ -72,7 +72,7 @@ def smoke(work, port):
     def request(path, *args, expected=200):
         response = subprocess.run(
             ["curl", "--silent", "--show-error", "--noproxy", "*", "--max-time", "15",
-             "--resolve", f"{host}:{port}:127.0.0.1", "--cacert", str(root_cert),
+             "--cacert", str(root_cert),
              "--cookie-jar", str(cookie), "--cookie", str(cookie),
              "--write-out", "\n%{http_code}", *args, url + path],
             cwd=work, capture_output=True, check=True,

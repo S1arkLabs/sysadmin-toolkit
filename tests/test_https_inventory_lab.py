@@ -23,12 +23,20 @@ class HttpsLabTests(unittest.TestCase):
             ("inventory.example.com", "127.0.0.1", 18443),
             ("bad..test", "127.0.0.1", 18443),
             ("inventory.test", 2130706433, 18443),
+            ("192.168.1.3", "192.168.1.2", 18443),
+            ("8.8.8.8", "192.168.1.2", 18443),
         ]:
             with self.subTest(host=host, bind=bind, port=port):
                 with self.assertRaises(InputError):
                     settings(host, bind, port, "eng", PROJECT)
         self.assertEqual(settings("inventory.test", "192.168.1.2", 18443,
                                   "eng+rus", PROJECT)["bind"], "192.168.1.2")
+
+    def test_ip_host_matches_bind(self):
+        for address in ("127.0.0.1", "192.168.1.2", "10.1.2.3"):
+            with self.subTest(address=address):
+                config = settings(address, address, 18443, "eng", PROJECT)
+                self.assertEqual(config["host"], config["bind"])
 
     def test_overrides_ambient_deployment_settings(self):
         config = settings("inventory.test", "127.0.0.1", 18443, "eng", PROJECT)
