@@ -1,8 +1,7 @@
 # Experimental pretrained detector benchmark
 
 Issue #5: test Grounding DINO Tiny before investing further in custom YOLOX
-training. This is not a production backend and does not change OCR or the
-current application detector.
+training. The model is also available as an opt-in local web pilot; it is not the production default and does not change OCR.
 
 The upstream [model card](https://huggingface.co/IDEA-Research/grounding-dino-tiny)
 declares Apache-2.0; the benchmark pins the repository revision
@@ -119,3 +118,24 @@ illustrative, not tuned, and should be selected per model on validation data.
 Scores are not calibrated and overlapping classes can be ambiguous. This experiment is not yet a
 deployment recommendation; validate precision, latency and network isolation
 before changing the default backend.
+
+## Local web pilot (no training)
+
+Install PyTorch and torchvision for your hardware first, then:
+
+```sh
+python -m pip install ".[web,labels,grounding]"
+python -m sysadmin_toolkit web --grounding-model-dir models/grounding-dino-tiny --grounding-device cpu
+```
+
+Open http://127.0.0.1:8765/capture. Use `--grounding-device cuda` on a
+compatible GPU. The existing background queue analyzes overview photos with
+the same combined-caption inference as the benchmark and extracts label
+fields with the existing Tesseract and ZXing pipeline. Review and confirm the
+record before it enters the registry. IT label-only capture still works
+without an overview photo. An unrecognized or ambiguous object requires
+manual review. Scores are not calibrated accuracy probabilities; the default
+0.5 operating threshold is provisional. The model stays loaded and inference
+is serialized across the worker and dashboard. Model weights stay local;
+no downloads are initiated by the application. This is a local pilot, not
+a change to the Docker production backend or an accuracy claim.
