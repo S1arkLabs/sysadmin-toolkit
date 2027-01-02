@@ -341,12 +341,19 @@ def register_capture(app, registry, *, sites, kinds, validate_asset, engine, has
             ocr = result["ocr"] or {}
             candidates = detection.get("detections",[])
             metadata = ocr.get("metadata",{})
-            kind = candidates[0]["kind"] if len(candidates)==1 else (ocr.get("label_kind") or "other")
+            candidate_kinds = sorted({item.get("kind") for item in candidates
+                                      if item.get("kind") in kinds and item.get("kind") != "other"})
+            kind = candidate_kinds[0] if len(candidate_kinds)==1 else (ocr.get("label_kind") or "other")
             name = kind.replace("_"," ").replace("-"," ") if kind!="other" else ""
             serials = ocr.get("serial_candidates",[])
             raw = ocr.get("ocr_text","")[:10000]
-            status = "pending" if name or raw else "failed"
+            # A detected object with ambiguous identity needs review, not a retry.
+            status = "pending" if name or raw or candidate_kinds else "failed"
             error = "" if status=="pending" else "No supported object or readable label"
+            if len(candidate_kinds)>1:
+                error = "Multiple object types; choose the correct item: " + ", ".join(candidate_kinds)
+            elif candidate_kinds and len(candidates)>1:
+                error = "Several objects detected; confirm the intended item and quantity"
             barcode=ocr.get("barcodes",{})
             verified=barcode.get("corroborated",[])
             barcode_summary=("Verified: "+", ".join(verified)+". " if verified else "")+(str(barcode.get("unclassified_count",0))+" unclassified codes" if barcode.get("unclassified_count",0) else "")

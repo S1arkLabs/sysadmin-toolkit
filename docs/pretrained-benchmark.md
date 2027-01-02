@@ -139,3 +139,17 @@ manual review. Scores are not calibrated accuracy probabilities; the default
 is serialized across the worker and dashboard. Model weights stay local;
 no downloads are initiated by the application. This is a local pilot, not
 a change to the Docker production backend or an accuracy claim.
+
+### Reproduce the real web smoke on a local GPU
+
+With the pinned snapshot and installed Tesseract English traineddata:
+
+```sh
+python scripts/smoke_grounding_web.py --model-dir models/grounding-dino-tiny --device cuda --output reports/dino-web-smoke.json
+```
+
+The runner uses only repository fixtures and an automatically removed
+temporary SQLite database. It checks the dashboard response, overview queue,
+manual review, synthetic label serial, evidence access, and persistence after
+reopening the database. It measures load and individual request times, not
+recognition accuracy or mobile-network latency. The output must be a new file.
