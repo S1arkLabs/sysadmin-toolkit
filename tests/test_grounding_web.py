@@ -68,7 +68,11 @@ class GroundingFlowTests(unittest.TestCase):
             backend.detect_image.return_value = [
                 {"kind": "chair", "score": .91, "box": [3, 5, 90, 95]}
             ]
-            app = create_app(Path(temp) / "db.sqlite", grounding_model_dir=temp)
+            with patch("sysadmin_toolkit.vision.analyze_label", return_value={
+                "label_kind": "network", "metadata": {"manufacturer": "Demo", "model": "DEMO-1"},
+                "serial_candidates": ["DEMO-SN"], "ocr_text": "Model: DEMO-1",
+            }):
+                app = create_app(Path(temp) / "db.sqlite", grounding_model_dir=temp)
             client = app.test_client()
             dashboard = client.get("/")
             self.assertIn(b"Grounding DINO Tiny (pilot)", dashboard.data)
@@ -99,19 +103,15 @@ class GroundingFlowTests(unittest.TestCase):
             self.assertEqual(client.get("/api/assets").json[0]["kind"], "chair")
             self.assertEqual(client.get("/api/capture").json[0]["status"], "confirmed")
             # A label-only IT capture must bypass object detection entirely.
-            with patch("sysadmin_toolkit.capture.analyze_label", return_value={
-                "label_kind": "network", "metadata": {"manufacturer": "Demo", "model": "DEMO-1"},
-                "serial_candidates": ["DEMO-SN"], "ocr_text": "Model: DEMO-1",
-            }):
-                result = client.post("/api/capture/queue", headers=headers, data={
-                    "site_id": "demo", "capture_mode": "it", "usage": "used", "condition": "working",
-                    "label": (io.BytesIO(jpeg), "label.jpg"),
-                })
-                self.assertEqual(result.status_code, 201, result.json)
-                self.assertTrue(app.extensions["inventory_job_tick"]())
-                label_row = next(r for r in client.get("/api/capture").json if r["id"] == result.json["id"])
-                self.assertEqual((label_row["status"], label_row["model"], label_row["serial_number"]),
-                                 ("pending", "DEMO-1", "DEMO-SN"))
+            result = client.post("/api/capture/queue", headers=headers, data={
+                "site_id": "demo", "capture_mode": "it", "usage": "used", "condition": "working",
+                "label": (io.BytesIO(jpeg), "label.jpg"),
+            })
+            self.assertEqual(result.status_code, 201, result.json)
+            self.assertTrue(app.extensions["inventory_job_tick"]())
+            label_row = next(r for r in client.get("/api/capture").json if r["id"] == result.json["id"])
+            self.assertEqual((label_row["status"], label_row["model"], label_row["serial_number"]),
+                             ("pending", "DEMO-1", "DEMO-SN"))
             constructor.assert_called_once()
             self.assertEqual(backend.detect_image.call_count, 2)
 
