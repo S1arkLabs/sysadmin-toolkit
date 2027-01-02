@@ -26,6 +26,23 @@ This is an offline planner, not an AD management console. It does not apply
 moves, check OU existence, resolve LDAP distinguished names, deploy agents,
 detect printers over the network, or save user passwords.
 
+## Inventory AI quick demo (no GPU or domain required)
+
+```sh
+python -m pip install ".[web,labels]"
+python scripts/run_inventory_lab.py
+```
+
+Set a new test-only password for `demo-admin` on first launch, then open
+http://127.0.0.1:8765/capture (append `?lang=ru` for Russian).
+The authenticated loopback demo stores its own SQLite database and fictional
+branch/room configuration under ignored `private/local-lab`. Subsequent
+launches reuse the configuration without overwriting it. Install Tesseract 5
+and its language data for local OCR; use `--ocr-lang eng+rus` when both
+languages are installed. Manual capture works without OCR or an object detector.
+Do not expose the demo to a LAN; use the [HTTPS lab guide](docs/server.md)
+for tablet and AD testing. Use only synthetic data.
+
 ## Quick start
 
 Python 3.10+; run from the repository root (no installation required).
