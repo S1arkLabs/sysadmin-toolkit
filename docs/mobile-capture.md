@@ -17,7 +17,7 @@ Without a model or Tesseract, the manual two-photo workflow still works.
 - **Ordinary property:** overview and identification label, optional third photo. Explicitly mark missing label if there is none. Save and continue queues the analysis; the branch and room are retained.
 - **Group inventory:** overview and shared inventory label, optional third photo. Enter quantity (2–999999) and confirm all items legally share one inventory number. Individual identifiers must be registered individually.
 - During review, missing inventory ID for an individual asset can be assigned a visibly temporary ID. Recognition does not decide working condition or usage.
-- The four states are blue processing, yellow pending review, red failed (retry or edit), green confirmed. Quick review appears only when the user has not started the next item.
+- The four states are blue processing, yellow pending review, red failed (retry or edit), green confirmed. Quick review appears only when the user has not started the next item or focused another review. Pending and failed records have a Review equipment button opening the same editable card. The label photo (or overview if no label) is visible in the card; other evidence is loaded only when expanded. Closing without confirming discards unsaved edits, not the original observation.
 
 The branch is selected manually or through a GPS fix accepted only when its uncertainty circle lies within one geofence and intersects no other. Room is optional. Camera and GPS require a secure context or localhost.
 

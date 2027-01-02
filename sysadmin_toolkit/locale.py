@@ -39,6 +39,7 @@ RU = {
     "Confirm a new observation of this existing asset":"Подтвердить повторную проверку существующего объекта",
     "Sync saved captures":"Синхронизировать сохранённые фото","Save inventory observation":"Сохранить запись",
     "Original photographs and server-recorded timestamps.":"Оригиналы фото и время записи на сервере.",
+    "Open original photo":"Открыть оригинал фото",
     "Review equipment":"Проверить имущество","Confirm all fields or continue capturing.":"Подтвердите поля или продолжайте съёмку.",
     "Take photo":"Сделать фото","Sign out":"Выйти","Next item":"Следующий предмет",
     "Save and continue":"Сохранить и продолжить","Recognizing":"Распознаём","Not recognized":"Не распознано",
